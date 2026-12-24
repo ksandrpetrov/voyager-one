@@ -717,6 +717,14 @@ private struct InterfaceSettings: View {
     }
 }
 
+private extension View {
+    // A native picker and views with unchanged input (such as the power reading)
+    // can keep their previous text. Refresh each surface, retaining the shared model.
+    func interfaceLanguage(_ language: InterfaceLanguage) -> some View {
+        id(language).environment(\.locale, language.locale)
+    }
+}
+
 struct SettingsView: View {
     static let size = NSSize(width: 470, height: 580)
     @ObservedObject var model: VoyagerModel
@@ -990,7 +998,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .environment(\.locale, model.resolvedLanguage.locale)
+        .interfaceLanguage(model.resolvedLanguage)
         .frame(width: Self.size.width, height: Self.size.height)
     }
 }
@@ -1005,8 +1013,7 @@ struct MainWindow: View {
     var body: some View {
         Dashboard(model: model, colors: Palette(scheme, contrast), settings: settings)
             .frame(width: Self.size.width, height: Self.size.height)
-            .id(model.resolvedLanguage)
-            .environment(\.locale, model.resolvedLanguage.locale)
+            .interfaceLanguage(model.resolvedLanguage)
     }
 }
 
@@ -1023,7 +1030,6 @@ struct MenuPanel: View {
         Dashboard(model: model, colors: Palette(scheme, contrast),
                   settings: { presentWindow(true) }, openWindow: { presentWindow(false) })
             .frame(width: Self.width).fixedSize(horizontal: false, vertical: true)
-            .id(model.resolvedLanguage)
-            .environment(\.locale, model.resolvedLanguage.locale)
+            .interfaceLanguage(model.resolvedLanguage)
     }
 }
