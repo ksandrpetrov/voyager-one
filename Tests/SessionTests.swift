@@ -27,6 +27,7 @@ private final class Rig: PowerSystem, SessionJournal {
     var shouldFailRead = false
     var readDelay: TimeInterval = 0
     var batteryReadDelay: TimeInterval = 0
+    var onBatteryRead: (() -> Void)?
     var onRead: (() -> Void)?
     var shouldFailClear = false
     var ignoreWrite = false
@@ -54,9 +55,11 @@ private final class Rig: PowerSystem, SessionJournal {
 
     func battery() -> Battery {
         time += batteryReadDelay
+        onBatteryRead?()
         return power
     }
-    func lidClosed() -> Bool? { lid }
+    private(set) var lidReads = 0
+    func lidClosed() -> Bool? { lidReads += 1; return lid }
     func sleepNow() throws {
         sleeps += 1
         if let sleepFailure { throw sleepFailure }
@@ -92,6 +95,150 @@ private final class Rig: PowerSystem, SessionJournal {
 }
 
 final class SessionTests: XCTestCase {
+    func testExpiredOpenLidTimerCannotAuthorizeSleepThroughAnUnconfirmedSwitch() {
+        let r = Rig()
+        r.send(.beginOpenLid(minutes: 15, threshold: 25))
+        r.time += 899
+        r.onClaim = { [unowned r] in r.time += 2 }
+        let reply = r.send(.changeLidBehavior(.keepAwake))
+        XCTAssertEqual(reply.mode, .normal)
+        XCTAssertNotNil(reply.error)
+        XCTAssertEqual(reply.message, Snapshot.AutomaticStop.timer.rawValue)
+        XCTAssertNil(reply.lidBehavior)
+        XCTAssertFalse(r.disabled)
+        XCTAssertFalse(r.idle.held)
+        XCTAssertNil(r.engine.check(), "An open-lid timer must never initiate a forced sleep check")
+        XCTAssertEqual(r.writes, [true, false])
+        XCTAssertNil(r.engine.handle(.status, client: UUID()).message)
+    }
+
+    func testUnconfirmedLidSwitchCannotRequestSleepWhilePreparingReply() {
+        for reason in [Snapshot.AutomaticStop.timer, .battery] {
+            let r = Rig()
+            let host = ServiceHost(user: getuid(), engine: r.engine)
+            r.send(.beginOpenLid(minutes: 15, threshold: 20))
+            r.time += 899
+            r.onClaim = { [unowned r] in
+                // The lease verification succeeds. The reading for the reply
+                // is the first one to see the timer expire or the adapter go away.
+                var verified = false
+                r.onBatteryRead = { [unowned r] in
+                    guard verified else { verified = true; return }
+                    r.onBatteryRead = nil
+                    if reason == .timer { r.time += 2 }
+                    else { r.power = Battery(onBattery: true, percent: 18) }
+                }
+            }
+            let reply = host.request(.changeLidBehavior(.keepAwake), client: r.client)
+            XCTAssertEqual(reply.mode, .normal)
+            XCTAssertEqual(reply.message, reason.rawValue)
+            XCTAssertNotNil(reply.error)
+            XCTAssertNil(reply.lidBehavior)
+            XCTAssertEqual(r.writes, [true, false])
+            XCTAssertEqual(r.lidReads, 0, "No forced sleep check until the new mode is confirmed")
+            XCTAssertNil(r.engine.nextCheck)
+            XCTAssertNil(host.request(.status, client: UUID()).message)
+        }
+    }
+
+    func testLidSwitchVerifiesOwnershipAndPowerBeforeReply() {
+        for event in ["disconnect", "replug", "timeout"] {
+            let r = Rig()
+            let host = ServiceHost(user: getuid(), engine: r.engine)
+            r.send(.beginOpenLid(minutes: 15, threshold: 20))
+            r.time += 899
+            r.onClaim = { [unowned r] in
+                var sample = 0
+                r.onBatteryRead = { [unowned r] in
+                    sample += 1
+                    if sample == 2 {
+                        if event == "disconnect" { r.isAlive = false }
+                        else { r.power = Battery(onBattery: true, percent: 18) }
+                    } else if sample == 3 {
+                        r.power = Battery(onBattery: false, percent: 18)
+                        if event == "timeout" { r.time += 2 }
+                    }
+                }
+            }
+            let reply = host.request(.changeLidBehavior(.keepAwake), client: r.client)
+            if event == "replug" {
+                XCTAssertEqual(reply.mode, .active)
+                XCTAssertEqual(reply.lidBehavior, .keepAwake)
+                XCTAssertEqual(reply.battery.onBattery, false)
+                XCTAssertNil(reply.error)
+                _ = r.send(.stop)
+            } else {
+                XCTAssertEqual(reply.mode, .normal, event)
+                XCTAssertNotNil(reply.error, event)
+                XCTAssertEqual(reply.message, event == "timeout" ? Snapshot.AutomaticStop.timer.rawValue :
+                                "Соединение с сеансом прервано.", event)
+            }
+            XCTAssertEqual(r.writes, [true, false], event)
+            XCTAssertEqual(r.lidReads, 0)
+        }
+    }
+
+    func testConfirmedLidSwitchStillAllowsSleepOnSubsequentExpiry() {
+        let r = Rig()
+        let host = ServiceHost(user: getuid(), engine: r.engine)
+        r.send(.beginOpenLid(minutes: 15, threshold: 20))
+        let reply = host.request(.changeLidBehavior(.keepAwake), client: r.client)
+        XCTAssertEqual(reply.mode, .active)
+        XCTAssertEqual(reply.lidBehavior, .keepAwake)
+        XCTAssertNil(reply.error)
+        guard let check = r.expire() else { return XCTFail("Missing display check") }
+        r.engine.complete(check, noExternalDisplay: true)
+        XCTAssertEqual(r.sleeps, 1)
+        XCTAssertEqual(r.writes, [true, false])
+    }
+
+    func testLidSwitchKeepsTheCutoffReasonIfPowerChangesWhileSwitching() {
+        for target in [LidBehavior.keepAwake, .allowSleep] {
+            let r = Rig()
+            let unplug = { [unowned r] in r.power = Battery(onBattery: true, percent: 20) }
+            if target == .allowSleep {
+                r.start()
+                r.idle.onAcquire = unplug
+            } else {
+                r.send(.beginOpenLid(minutes: 15, threshold: 20))
+                r.onClaim = unplug
+            }
+            let reply = r.send(.changeLidBehavior(target))
+            XCTAssertEqual(reply.mode, .normal)
+            XCTAssertNotNil(reply.error)
+            XCTAssertEqual(reply.message, Snapshot.AutomaticStop.battery.rawValue)
+            XCTAssertEqual(r.send(.status).message, reply.message)
+            XCTAssertNil(r.engine.handle(.status, client: UUID()).message)
+            XCTAssertFalse(r.disabled)
+            XCTAssertFalse(r.idle.held)
+            XCTAssertNil(r.engine.check())
+        }
+    }
+
+    func testExpiredSwitchKeepsTimerPriorityAndOwnershipThroughRecovery() {
+        let r = Rig()
+        r.send(.beginOpenLid(minutes: 15, threshold: 20))
+        r.time += 899
+        r.shouldFailClear = true
+        r.onClaim = { [unowned r] in
+            r.time += 2
+            r.power = Battery(onBattery: true, percent: 18)
+        }
+        let host = ServiceHost(user: getuid(), engine: r.engine)
+        let reply = host.request(.changeLidBehavior(.keepAwake), client: r.client)
+        XCTAssertEqual(reply.mode, .recovering)
+        XCTAssertNil(reply.message)
+        XCTAssertNil(reply.lidBehavior)
+        XCTAssertFalse(r.disabled)
+        r.shouldFailClear = false
+        let peer = host.request(.status, client: UUID())
+        XCTAssertEqual(peer.mode, .normal)
+        XCTAssertNil(peer.message)
+        XCTAssertEqual(host.request(.status, client: r.client).message, Snapshot.AutomaticStop.timer.rawValue)
+        XCTAssertEqual(r.writes, [true, false])
+        XCTAssertNil(r.engine.nextCheck)
+    }
+
     func testOpenLidModesNeverChangeGlobalFlagOrRequestSleepOnExpiry() {
         for minutes in Voyager.presets {
             for lid in [true, false, nil] as [Bool?] {
@@ -252,6 +399,34 @@ final class SessionTests: XCTestCase {
         XCTAssertFalse(r.idle.held)
         XCTAssertEqual(r.send(.status).mode, .normal)
         XCTAssertTrue(r.writes.isEmpty)
+    }
+
+    func testImmediateIdleReleaseRetryRechecksExternalSleepRestriction() {
+        for expected in [Mode.normal, .external, .unknown] {
+            let r = Rig()
+            let host = ServiceHost(user: getuid(), engine: r.engine)
+            let start = Command.beginOpenLid(minutes: 15, threshold: 20)
+            XCTAssertEqual(host.request(start, client: r.client).mode, .active)
+            r.time += 4
+            r.disabled = true
+            r.idle.failRelease = true
+            XCTAssertEqual(host.request(.status, client: r.client).mode, .recovering)
+            XCTAssertTrue(r.idle.held)
+
+            // "Check again" can arrive before the last power reading expires.
+            r.time += 0.5
+            r.idle.failRelease = false
+            r.disabled = expected == .external
+            r.shouldFailRead = expected == .unknown
+            let reply = host.request(.status, client: r.client)
+            XCTAssertEqual(reply.mode, expected)
+            XCTAssertEqual(reply.error != nil, expected == .unknown)
+            XCTAssertNil(reply.message)
+            XCTAssertNil(reply.endsAt)
+            XCTAssertFalse(r.idle.held)
+            XCTAssertTrue(r.writes.isEmpty)
+            XCTAssertEqual(r.sleeps, 0)
+        }
     }
 
     func testExpiredOrBlockedLidChangeDoesNotRestartTheSession() {
@@ -555,6 +730,20 @@ final class SessionTests: XCTestCase {
             }
             r.engine.complete(request, noExternalDisplay: true)
             XCTAssertEqual(r.sleeps, 0)
+        }
+    }
+
+    func testOpeningLidDuringFinalBatterySampleCancelsSleepRequest() throws {
+        for lid in [false, nil, true] as [Bool?] {
+            let r = Rig()
+            r.start(0)
+            r.power = Battery(onBattery: true, percent: 18)
+            let ticket = try XCTUnwrap(r.engine.check())
+            r.onBatteryRead = { [unowned r] in r.lid = lid }
+            r.engine.complete(ticket, noExternalDisplay: true)
+            XCTAssertEqual(r.sleeps, lid == true ? 1 : 0)
+            XCTAssertEqual(r.send(.status).message, Snapshot.AutomaticStop.battery.rawValue)
+            XCTAssertFalse(r.disabled)
         }
     }
 
@@ -1046,6 +1235,87 @@ final class SessionTests: XCTestCase {
         XCTAssertFalse(r.disabled)
     }
 
+    func testFinalReplySampleCannotPublishAnExpiredOrUnprotectedTimer() {
+        enum Event { case measure, unplug, replug, expiry, lostWatch }
+        for openLid in [false, true] {
+            for command in [Command.changeDuration(minutes: 30), .threshold(35)] {
+                var finalSample = 0
+                for event in [Event.measure, .unplug, .replug, .expiry, .lostWatch] {
+                    if openLid && event == .lostWatch { continue }
+                    let r = Rig()
+                    let host = ServiceHost(user: getuid(), engine: r.engine)
+                    r.power = Battery(onBattery: false, percent: 18)
+                    let start: Command = openLid ? .beginOpenLid(minutes: 15, threshold: 20)
+                        : .begin(minutes: 15, threshold: 20, takeOver: false)
+                    XCTAssertEqual(host.request(start, client: r.client).mode, .active)
+                    var reads = 0
+                    r.onBatteryRead = { [unowned r] in
+                        reads += 1
+                        if reads == finalSample {
+                            switch event {
+                            case .unplug, .replug: r.power.onBattery = true
+                            case .expiry: r.time += 1800
+                            case .lostWatch: r.isAlive = false
+                            case .measure: break
+                            }
+                        } else if event == .replug { r.power.onBattery = false }
+                    }
+                    let reply = host.request(command, client: r.client)
+                    if event == .measure {
+                        // Repeat the same operation with a change during its last
+                        // reading, independent of how many earlier checks it took.
+                        XCTAssertGreaterThan(reads, 0)
+                        finalSample = reads
+                        XCTAssertEqual(reply.mode, .active)
+                    } else if event == .replug {
+                        XCTAssertEqual(reply.mode, .active)
+                        XCTAssertEqual(reply.battery.onBattery, false)
+                        XCTAssertNotNil(reply.endsAt)
+                        XCTAssertEqual(r.lidReads, 0)
+                    } else {
+                        XCTAssertEqual(reply.mode, .normal)
+                        XCTAssertNil(reply.endsAt)
+                        XCTAssertNil(reply.threshold)
+                        XCTAssertFalse(r.disabled || r.exists || r.idle.held)
+                        XCTAssertNil(r.engine.nextCheck)
+                        // Only a confirmed automatic stop with a full lease can
+                        // initiate the display check preceding a sleep request.
+                        XCTAssertEqual(r.lidReads, openLid || event == .lostWatch ? 0 : 1)
+                        if event == .lostWatch {
+                            XCTAssertEqual(reply.message, "Соединение с сеансом прервано.")
+                            if case .threshold = command { XCTAssertNotNil(reply.commandError(for: command)) }
+                        } else {
+                            let reason: Snapshot.AutomaticStop = event == .expiry ? .timer : .battery
+                            XCTAssertEqual(reply.message, reason.rawValue)
+                            XCTAssertNil(reply.commandError(for: command))
+                        }
+                    }
+                    XCTAssertEqual(r.sleeps, 0)
+                }
+            }
+        }
+    }
+
+    func testFinalStatusReadChecksTheWatchForBothClients() {
+        for owner in [true, false] {
+            let r = Rig()
+            let host = ServiceHost(user: getuid(), engine: r.engine)
+            r.start()
+            var reads = 0
+            r.onBatteryRead = { [unowned r] in
+                reads += 1
+                if reads == 2 { r.isAlive = false }
+            }
+            let reply = host.request(.status, client: owner ? r.client : UUID())
+            XCTAssertEqual(reply.mode, .normal)
+            XCTAssertNil(reply.endsAt)
+            XCTAssertEqual(reply.message, owner ? "Соединение с сеансом прервано." : nil)
+            XCTAssertEqual(r.writes, [true, false])
+            XCTAssertEqual(r.lidReads, 0)
+            XCTAssertNil(r.engine.nextCheck)
+        }
+    }
+
     func testStatusDropsWatchLostDuringPowerReadForEitherClient() {
         for owner in [true, false] {
             let r = Rig()
@@ -1058,6 +1328,57 @@ final class SessionTests: XCTestCase {
             XCTAssertNil(reply.endsAt)
             XCTAssertEqual(reply.message, owner ? "Соединение с сеансом прервано." : nil)
             XCTAssertEqual(r.writes, [true, false])
+            XCTAssertEqual(r.sleeps, 0)
+        }
+    }
+
+    func testThresholdCannotAcknowledgeAJustReplacedSleepSetting() {
+        for openLid in [false, true] {
+            for age in [0.0, 0.1, 2.99, 3.1] {
+                let r = Rig()
+                let host = ServiceHost(user: getuid(), engine: r.engine)
+                let start: Command = openLid ? .beginOpenLid(minutes: 15, threshold: 20)
+                    : .begin(minutes: 15, threshold: 20, takeOver: false)
+                XCTAssertEqual(host.request(start, client: r.client).mode, .active)
+                r.time += age
+                r.disabled = openLid
+                let command = Command.threshold(35, preventImmediateStop: true)
+                let result = host.request(command, client: r.client)
+                let message = "Lid open: \(openLid), time since check: \(age)"
+                XCTAssertEqual(result.mode, openLid ? .external : .normal, message)
+                XCTAssertNotNil(result.commandError(for: command), message)
+                if openLid { XCTAssertNotEqual(result.error, "Запрет снят вне приложения.", message) }
+                XCTAssertNil(result.threshold, message)
+                XCTAssertNil(result.endsAt, message)
+                XCTAssertFalse(r.idle.held, message)
+                XCTAssertFalse(r.exists, message)
+                XCTAssertEqual(r.disabled, openLid, message)
+                XCTAssertEqual(r.writes, openLid ? [] : [true], message)
+                XCTAssertEqual(r.sleeps, 0, message)
+            }
+        }
+    }
+
+    func testThresholdLosingSessionDuringRetryCannotConfirmAnEdit() {
+        for openLid in [false, true] {
+            let r = Rig()
+            let host = ServiceHost(user: getuid(), engine: r.engine)
+            let start: Command = openLid ? .beginOpenLid(minutes: 15, threshold: 20)
+                : .begin(minutes: 15, threshold: 20, takeOver: false)
+            XCTAssertEqual(host.request(start, client: r.client).mode, .active)
+            var reads = 0
+            r.onRead = { [weak r] in
+                reads += 1
+                r?.shouldFailRead = reads == 1
+                r?.disabled = openLid
+            }
+            let command = Command.threshold(35, preventImmediateStop: true)
+            let reply = host.request(command, client: r.client)
+            XCTAssertEqual(reply.mode, openLid ? .external : .normal)
+            XCTAssertNil(reply.threshold)
+            XCTAssertNotNil(reply.commandError(for: command))
+            XCTAssertEqual(r.disabled, openLid)
+            XCTAssertEqual(r.writes, openLid ? [] : [true])
             XCTAssertEqual(r.sleeps, 0)
         }
     }
@@ -1280,6 +1601,27 @@ final class SessionTests: XCTestCase {
             XCTAssertEqual(result.message, expired ? "Таймер завершён." : "Сработала защита батареи.")
             XCTAssertNil(r.engine.handle(.status, client: UUID()).message)
             XCTAssertEqual(r.sleeps, 0)
+        }
+    }
+
+    func testStatusDuringDisplayCheckDetectsTemporaryExternalBlock() throws {
+        for expired in [true, false] {
+            let r = Rig()
+            let host = ServiceHost(user: getuid(), engine: r.engine)
+            r.start()
+            if expired { r.time += 900 }
+            else { r.power = Battery(onBattery: true, percent: 18) }
+            let check = try XCTUnwrap(r.engine.check())
+
+            // The same window refreshes before the display callback returns.
+            r.disabled = true
+            let observed = host.request(.status, client: r.client)
+            XCTAssertEqual(observed.mode, .external)
+            XCTAssertNil(observed.message)
+            r.disabled = false
+            r.engine.complete(check, noExternalDisplay: true)
+            XCTAssertEqual(r.sleeps, 0)
+            XCTAssertEqual(r.writes, [true, false])
         }
     }
 
@@ -1728,6 +2070,53 @@ final class SessionTests: XCTestCase {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
+    private func request(_ command: Command, via connection: NSXPCConnection) throws -> Snapshot {
+        let response = expectation(description: "XPC reply")
+        var received: Snapshot?
+        let proxy = try XCTUnwrap(connection.remoteObjectProxyWithErrorHandler { error in
+            XCTFail(error.localizedDescription)
+            response.fulfill()
+        } as? ServiceProtocol)
+        proxy.request(try JSONEncoder().encode(command)) { data in
+            received = try? JSONDecoder().decode(Snapshot.self, from: data)
+            response.fulfill()
+        }
+        wait(for: [response], timeout: 3)
+        return try XCTUnwrap(received)
+    }
+
+    func testFirstStatusOnNewConnectionReadsCurrentPowerState() throws {
+        let r = Rig()
+        let host = ServiceHost(user: getuid(), engine: r.engine)
+        let pin = Voyager.requirement(try processHash())
+        let listener = NSXPCListener.anonymous()
+        listener.setConnectionCodeSigningRequirement(pin)
+        listener.delegate = host
+        listener.activate()
+        func connect() -> NSXPCConnection {
+            let channel = NSXPCConnection(listenerEndpoint: listener.endpoint)
+            channel.remoteObjectInterface = NSXPCInterface(with: ServiceProtocol.self)
+            channel.setCodeSigningRequirement(pin)
+            channel.activate()
+            return channel
+        }
+        let first = connect()
+        defer { first.invalidate(); listener.invalidate(); withExtendedLifetime(host) {} }
+        var reads = 0
+        r.onRead = { reads += 1 }
+        XCTAssertEqual(try request(.status, via: first).mode, .normal)
+
+        // A different app changes the setting inside the three-second cache.
+        r.disabled = true
+        let second = connect()
+        defer { second.invalidate() }
+        XCTAssertEqual(try request(.status, via: second).mode, .external)
+        XCTAssertEqual(try request(.status, via: first).mode, .external)
+        XCTAssertEqual(try request(.status, via: second).mode, .external)
+        XCTAssertEqual(reads, 2, "Ordinary polls should share the refreshed reading")
+        XCTAssertTrue(r.writes.isEmpty)
+    }
+
     func testSignedXPCRoundTripAndBatteryStop() throws {
         let r = Rig()
         r.power = Battery(onBattery: true, percent: 25)
@@ -1747,18 +2136,7 @@ final class SessionTests: XCTestCase {
         defer { connection.invalidate(); listener.invalidate(); withExtendedLifetime(host) {} }
 
         func send(_ command: Command) throws -> Snapshot {
-            let response = expectation(description: "XPC reply")
-            var received: Snapshot?
-            let proxy = try XCTUnwrap(connection.remoteObjectProxyWithErrorHandler { error in
-                XCTFail(error.localizedDescription)
-                response.fulfill()
-            } as? ServiceProtocol)
-            proxy.request(try JSONEncoder().encode(command)) { data in
-                received = try? JSONDecoder().decode(Snapshot.self, from: data)
-                response.fulfill()
-            }
-            wait(for: [response], timeout: 3)
-            return try XCTUnwrap(received)
+            try request(command, via: connection)
         }
 
         XCTAssertEqual(try send(.status).mode, .normal)

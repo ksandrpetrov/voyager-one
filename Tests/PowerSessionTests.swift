@@ -287,6 +287,27 @@ final class PowerSessionTests: XCTestCase {
         XCTAssertTrue(try Data(contentsOf: record).isEmpty)
     }
 
+    func testBusyJournalDoesNotImplyGlobalSleepIsDisabledOrRevealAnOldCompletion() throws {
+        try Data().write(to: record)
+        let file = try FileHandle(forUpdating: record)
+        defer { try? file.close() }
+        XCTAssertEqual(flock(file.fileDescriptor, LOCK_EX | LOCK_NB), 0)
+        var local = Snapshot(mode: .normal, message: Snapshot.AutomaticStop.timer.rawValue,
+                             sleepWarning: "Старое предупреждение")
+        SessionRecord.annotate(&local, at: record)
+        let status = SessionPresentation(state: local)
+        XCTAssertEqual(local.mode, .otherClient)
+        XCTAssertNil(local.message)
+        XCTAssertNil(local.sleepWarning)
+        XCTAssertFalse(status.headline.contains("Сон отключён"))
+        XCTAssertFalse(status.canControl)
+        XCTAssertNil(status.selectedMinutes)
+        var external = Snapshot(mode: .external)
+        SessionRecord.annotate(&external, at: record)
+        XCTAssertEqual(external.mode, .otherClient)
+        XCTAssertEqual(SessionPresentation(state: external).headline, "Сон отключён")
+    }
+
     func testStartupTimeoutRetainsCommandUntilRollbackExits() {
         let lease = PowerLease(record: record) { _ in
             ("/bin/sh", ["-c", "trap '' TERM; /bin/sleep 1"])

@@ -107,6 +107,9 @@ struct Snapshot: Codable, Equatable {
     var sleepWarning: String?
     // Absent in older replies, which always kept the Mac awake with the lid closed.
     var lidBehavior: LidBehavior?
+    // A busy journal with no global sleep block can also be a service update.
+    // Older replies without this field still describe a confirmed session.
+    var journalBusy: Bool?
     var held: Bool { mode == .active || mode == .external || mode == .otherClient }
     // Only SessionRecord annotates an external setting with an unfinished session.
     var interruptedSession: Bool { mode == .external && message != nil }
@@ -121,8 +124,13 @@ struct Snapshot: Codable, Equatable {
     func commandError(for command: Command) -> String? {
         if command == .status { return nil }
         if case .changeLidBehavior(let target) = command, mode == .active, lidBehavior == target { return nil }
-        if case .threshold(let level, _) = command, threshold == level,
-           mode == .active || mode == .recovering { return nil }
+        if case .threshold(let level, _) = command {
+            if threshold == level, mode == .active || mode == .recovering { return nil }
+            // A retry can report that control was lost without a transport error.
+            // Only a confirmed automatic stop may omit the accepted threshold.
+            if mode == .normal, let message, AutomaticStop(rawValue: message) != nil { return error }
+            return error ?? message ?? "Состояние изменилось. Проверьте режим сна."
+        }
         return error
     }
 }

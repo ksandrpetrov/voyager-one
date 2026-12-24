@@ -14,15 +14,27 @@ enum VoyagerOneApp {
     }
 }
 
-private final class SettingsWindow: NSWindow {
-    override func cancelOperation(_ sender: Any?) { performClose(sender) }
+private final class SettingsWindow: SessionWindow {
+    var onClose: (() -> Void)?
+
+    override func close() {
+        // The window and its hosting view are reused, even mid-drag.
+        onClose?()
+        super.close()
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        // AppKit can route Escape through the responder chain during a drag.
+        if isTrackingPress { cancelPress() }
+        else { performClose(sender) }
+    }
 }
 
 /// The Dock can send an action with a nil sender after the menu was built.
 /// Keep both the action and the session it belongs to on the target.
 @MainActor
 private final class SessionCommand: NSObject, NSMenuItemValidation {
-    enum Action { case duration(Int), repeatTimer(Int), stop }
+    enum Action { case duration(Int), repeatTimer(Int), lid(LidBehavior), stop }
     let action: Action
     private let model: VoyagerModel
     private var context: VoyagerModel.MenuContext
@@ -36,11 +48,12 @@ private final class SessionCommand: NSObject, NSMenuItemValidation {
     func prepareForOpening() { context = model.menuContext }
 
     private var enabled: Bool {
-        guard context == model.menuContext else { return false }
+        let current = model.menuContext
         switch action {
-        case .duration(let minutes): return model.canChoose(minutes)
-        case .repeatTimer(let minutes): return model.repeatMinutes == minutes
-        case .stop: return model.canChange && model.state.mode == .active
+        case .duration(let minutes): return context == current && model.canChoose(minutes)
+        case .repeatTimer(let minutes): return context == current && model.repeatMinutes == minutes
+        case .lid: return context.lidTarget == current.lidTarget && model.canChooseLidFromMenu
+        case .stop: return context.toggleTarget == current.toggleTarget && model.canChange && model.state.mode == .active
         }
     }
 
@@ -48,13 +61,18 @@ private final class SessionCommand: NSObject, NSMenuItemValidation {
         guard enabled else { return }
         switch action {
         case .duration(let minutes), .repeatTimer(let minutes): model.choose(minutes)
-        case .stop: model.toggle()
+        case .lid(let behavior): model.chooseLidBehavior(behavior, from: context)
+        case .stop: model.toggle(from: context)
         }
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if case .duration(let minutes) = action {
+        switch action {
+        case .duration(let minutes):
             item.state = model.presentation.selectedMinutes == minutes ? .on : .off
+        case .lid(let behavior):
+            item.state = model.quickCommands.lid == behavior ? .on : .off
+        default: break
         }
         return enabled
     }
@@ -69,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     private final class SessionMenu: NSMenu {
         var commands: VoyagerModel.QuickCommands?
+        var lidItem: NSMenuItem?
         var repeatMinutes: Int?
         var clock: Timer? {
             didSet { oldValue?.invalidate() }
@@ -79,7 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private weak var openSessionMenu: SessionMenu?
     private weak var openProtection: ProtectionSubmenu?
     private let panel = NSPopover()
-    private var window: NSWindow!
+    private var window: SessionWindow!
     private var preferences: NSWindow?
     private var statusItem: NSStatusItem!
     private var observation: AnyCancellable?
@@ -120,7 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func applicationDidFinishLaunching(_ notification: Notification) {
         configureMenu()
         let size = MainWindow.size
-        window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+        window = SessionWindow(contentRect: NSRect(origin: .zero, size: size),
                           styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
         window.title = "Voyager One"
@@ -129,11 +148,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         window.isRestorable = false
-        let content = NSHostingView(rootView: MainWindow(model: model) { [weak self] in
+        window.host(MainWindow(model: model) { [weak self] in
             self?.settings()
-        }.ignoresSafeArea())
-        content.sizingOptions = []
-        window.contentView = content
+        }.ignoresSafeArea(), fixedSize: true)
         window.center()
         window.setFrameAutosaveName("VoyagerOneWindow")
         window.setContentSize(size)
@@ -156,7 +173,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             .receive(on: RunLoop.main).sink { [weak self] _ in self?.model.refreshLanguage() }
         observation = model.$state.combineLatest(model.$visibility, model.$awaitingTimerResult)
             .sink { [weak self] state, visibility, expired in
-                let session = SessionPresentation(state: state)
+                let session = SessionPresentation(state: state, thresholdRevision: self?.model.controlRevision ?? 0,
+                                                  preferredThreshold: self?.model.sessionThreshold)
                 if let menu = self?.openProtection, expired || menu.choices != session.thresholdMenu {
                     menu.cancelTracking()
                 }
@@ -185,9 +203,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 alert.messageText = message.title
                 alert.informativeText = message.detail
                 let ok = alert.addButton(withTitle: tr("action.ok"))
-                let escape = alert.handleEscape(with: ok)
+                let keyMonitor = alert.monitorActionKeys(escape: ok)
                 alert.beginSheetModal(for: self.sheetParent(settings: self.preferences?.isKeyWindow == true)) { _ in
-                    if let escape { NSEvent.removeMonitor(escape) }
+                    if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
                     self.model.alertMessage = nil
                 }
             }
@@ -215,7 +233,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private func updateStatusLabel(_ session: SessionPresentation, at now: Date) {
         let text = session.statusItemDescription(at: now, interruption: model.interruptedSessionNotice)
         let symbol = session.menuSymbol(at: now)
-        var image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Voyager One. " + text)
+        let label = "Voyager One. " + text
+        var image = session.menuTimerImage(at: now, accessibilityDescription: label)
+            ?? NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         if symbol == SessionPresentation.protectionSymbol {
             // The narrow shield needs a little more room to match the timer in a variable-length item.
             let size = NSFont.systemFontSize * 1.1
@@ -224,10 +244,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         image?.isTemplate = true
         statusItem.button?.image = image
         statusItem.button?.toolTip = "Voyager One · " + text
-        statusItem.button?.setAccessibilityLabel("Voyager One. " + text)
+        statusItem.button?.setAccessibilityLabel(label)
     }
 
-    /// Only the optional countdown ticks. It uses the confirmed deadline, without waking the service.
+    /// Only the optional countdown ticks. It uses the confirmed deadline, without polling the power source.
     private func updateCountdown(_ session: SessionPresentation?, at now: Date) {
         let title = session?.menuCountdown(at: now) ?? ""
         if let button = statusItem.button, button.title != title {
@@ -287,7 +307,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             proceed.hasDestructiveAction = true
             proceed.keyEquivalent = ""
         }
+        let keyMonitor = alert.monitorActionKeys(escape: cancel)
         alert.beginSheetModal(for: sheetParent(settings: inSettings)) { [weak self] reply in
+            if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
             self?.model.confirmation = nil
             if reply == .alertFirstButtonReturn { self?.model.confirm(action) }
         }
@@ -319,6 +341,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         session.addItem(.separator())
         addExternalActions(SessionPresentation.ExternalAction.allCases, to: session)
         session.addItem(.separator())
+        addLidChoices(to: session)
         addProtection(to: session, commands: model.quickCommands)
         sessionItem.submenu = session
         bar.addItem(sessionItem)
@@ -341,7 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             openSessionMenu = menu
             menu.commands = model.quickCommands
             menu.repeatMinutes = model.repeatMinutes
-            model.refresh()
+            model.refresh(requireFreshSample: true)
             // AppKit runs its own tracking loop. Keep estimates current without
             // rebuilding the menu, moving the selection or polling the service.
             if model.canChooseDuration, model.installation == .ready,
@@ -370,14 +393,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu is ProtectionSubmenu {
+            model.presentation.thresholdMenu.updateOptions(in: menu, target: self, action: #selector(setThreshold(_:)))
+            return
+        }
         guard let menu = menu as? SessionMenu else { return }
         // The main Session menu is reused. The Dock has no delegate and
         // retains the original context until its action is dispatched.
         if menu !== openSessionMenu {
+            // AppKit validates the main menu before menuWillOpen. Use the
+            // latest power reading before capturing the commands it displays.
+            if let parent = menu.supermenu, parent === NSApp.mainMenu {
+                model.refreshStartPower()
+            }
             for item in menu.items { (item.target as? SessionCommand)?.prepareForOpening() }
+            for item in menu.lidItem?.submenu?.items ?? [] {
+                (item.target as? SessionCommand)?.prepareForOpening()
+            }
         }
         let commands = model.quickCommands
-        menu.items.first?.title = model.sessionMenuHeading
+        let heading = model.sessionMenuHeading
+        menu.items.first?.title = heading
+        if let item = menu.lidItem {
+            item.subtitle = commands.lid.flatMap { mode in
+                if model.state.mode == .external { return tr("lid.future") }
+                // The session heading can already include the open-lid restriction.
+                return heading.localizedCaseInsensitiveContains(mode.title) ? nil : mode.title
+            }
+        }
         if let protection = menu.items.first(where: { $0.submenu is ProtectionSubmenu }) {
             updateProtectionItem(protection, commands: commands)
         }
@@ -403,17 +446,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 item.setAccessibilityLabel(action)
                 continue
             }
-            var detailWidth = width(option.detail)
+            let displayed = option.showingDay(for: minutes, at: now)
+            var detailWidth = width(displayed.detail)
             if minutes == model.presentation.selectedMinutes {
                 // Reserve both clocks before the first minute passes, so revealing
                 // the restart comparison doesn't move the menu under the pointer.
                 let clockWidth = max(width("00:00"), width(option.end), width(option.current ?? ""))
-                detailWidth = clockWidth * 2 + width(" → ")
+                let dayWidth = width(displayed.end) - width(option.end)
+                detailWidth = clockWidth * 2 + width(" → ") + dayWidth
             }
             tab = max(tab, width(option.label) + font.pointSize * 1.5 + detailWidth)
-            timers.append((item, option))
+            timers.append((item, displayed))
             let label = minutes == model.repeatMinutes ? option.label : action
-            item.setAccessibilityLabel(label + ", " + option.spokenDetail)
+            item.setAccessibilityLabel(label + ", " + displayed.spokenDetail)
         }
         let style = NSMutableParagraphStyle()
         style.tabStops = [NSTextTab(textAlignment: .right, location: ceil(tab))]
@@ -440,6 +485,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
     }
 
+    private func addLidChoices(to menu: SessionMenu) {
+        let item = menu.addItem(withTitle: tr("lid.menu"), action: nil, keyEquivalent: "")
+        item.image = NSImage(systemSymbolName: "laptopcomputer", accessibilityDescription: nil)
+        let choices = NSMenu(title: item.title)
+        for behavior in [LidBehavior.allowSleep, .keepAwake] {
+            addCommand(.lid(behavior), title: behavior.title, to: choices).toolTip = behavior.help
+        }
+        item.submenu = choices
+        menu.lidItem = item
+    }
+
     private func updateProtectionItem(_ item: NSMenuItem, commands: VoyagerModel.QuickCommands) {
         item.title = commands.protectionTitle
         item.subtitle = commands.protectionWarning
@@ -450,12 +506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private func addProtection(to menu: NSMenu, commands: VoyagerModel.QuickCommands) {
         let protection = ProtectionSubmenu(title: commands.protectionTitle)
         protection.delegate = self
-        for value in VoyagerModel.thresholdOptions {
-            let item = protection.addItem(withTitle: model.thresholdLabel(for: value),
-                                          action: #selector(setThreshold(_:)), keyEquivalent: "")
-            item.tag = value
-            item.target = self
-        }
+        model.presentation.thresholdMenu.updateOptions(in: protection, target: self, action: #selector(setThreshold(_:)))
         let threshold = menu.addItem(withTitle: protection.title, action: nil, keyEquivalent: "")
         threshold.submenu = protection
         updateProtectionItem(threshold, commands: commands)
@@ -495,6 +546,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     // Menus can outlive the snapshot that produced them. Command handlers
     // validate the current state again before changing a session.
     private func quickMenu(inStatusBar: Bool) -> NSMenu {
+        model.refreshForInteraction()
         let menu = SessionMenu()
         let commands = model.quickCommands
         if inStatusBar {
@@ -512,6 +564,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             if let action = commands.durationTitle { addDockDurations(to: menu, action: action) }
         }
         if commands.canStop { addStop(to: menu) }
+        if inStatusBar, model.canChooseLidFromMenu { addLidChoices(to: menu) }
         if inStatusBar, commands.threshold != nil {
             addProtection(to: menu, commands: commands)
         }
@@ -535,7 +588,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let available = model.canChange
         switch item.action {
         case #selector(setThreshold(_:)):
-            item.title = model.thresholdLabel(for: item.tag)
             item.state = model.showsThreshold && model.sessionThreshold == item.tag ? .on : .off
             return model.canEditThreshold && model.state.mode != .unknown
         case #selector(takeOver):
@@ -562,8 +614,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
         preferences.title = tr("settings.window")
         preferences.isReleasedWhenClosed = false
+        preferences.onClose = { [weak model] in model?.cancelThresholdEdit() }
         preferences.isRestorable = false
-        preferences.contentView = NSHostingView(rootView: SettingsView(model: model) { [weak self] in
+        preferences.host(SettingsView(model: model, window: preferences) { [weak self] in
             self?.showWindow()
         })
         preferences.center()
@@ -576,6 +629,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private func present(settings: Bool) {
         guard let window else { return }
         panel.performClose(nil)
+        model.refreshForInteraction()
         let target: NSWindow
         if let preferences, preferences.attachedSheet != nil {
             target = preferences
@@ -584,10 +638,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         } else {
             target = settings ? settingsWindow() : window
         }
+        // A shortcut can move between windows before AppKit delivers resignKey.
+        if let source = NSApp.keyWindow as? SessionWindow, source !== target {
+            source.cancelPress()
+        }
         NSApp.activate(ignoringOtherApps: true)
         if target.isMiniaturized { target.deminiaturize(nil) }
         target.makeKeyAndOrderFront(nil)
-        model.refresh()
     }
 
     @objc private func togglePanel() {
@@ -600,7 +657,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if let event = NSApp.currentEvent,
            event.type == .rightMouseUp || (event.type == .leftMouseUp && event.modifierFlags.contains(.control)) {
             if panel.isShown { panel.close() }
-            model.refresh()
             button.highlight(true)
             defer { button.highlight(false) }
             quickMenu(inStatusBar: true).popUp(positioning: nil,
@@ -610,7 +666,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if panel.isShown {
             panel.performClose(nil)
         } else {
-            model.refresh()
+            model.refreshForInteraction()
             // Each opening owns its height, hover and keyboard focus. Only the
             // model (including any running session) persists across openings.
             let controller = NSHostingController(rootView: MenuPanel(model: model) { [weak self] settings in

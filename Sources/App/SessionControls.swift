@@ -34,7 +34,6 @@ private extension Color {
 private struct DurationStyle: ButtonStyle {
     let selected: Bool
     let pending: Bool
-    let insetEdges: Edge.Set
     let colors: Palette
     let focused: Bool
     let hovered: Bool
@@ -43,7 +42,9 @@ private struct DurationStyle: ButtonStyle {
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        // A little space between adjacent selections and focus rings, without shrinking the hit area.
+        let surface = shape.inset(by: 1.5)
         let preview = enabled && (hovered || focused || configuration.isPressed)
         let ink: Color = if selected {
             .white
@@ -55,35 +56,24 @@ private struct DurationStyle: ButtonStyle {
         configuration.label
             .foregroundStyle(ink, selected || preview ? ink : colors.secondary)
             .background {
-                shape.fill(selected ? colors.fill : .clear)
-                shape.fill((selected ? Color.black : colors.accent)
+                surface.fill(selected ? colors.fill : .clear)
+                surface.fill((selected ? Color.black : colors.accent)
                     .opacity(configuration.isPressed ? 0.16 : hovered && enabled ? 0.08 : 0))
             }
             .overlay {
-                if pending {
-                    shape.inset(by: 1).strokeBorder(selected ? .white : colors.accent,
-                                                    lineWidth: colors.contrast ? 2 : 1.5)
-                } else if enabled && focused {
-                    if selected && colors.contrast {
-                        // Move the outer line onto the track to keep both the symbol
-                        // and a two-digit hour clear of the inner focus ring.
-                        shape.inset(by: -1).strokeBorder(colors.text, lineWidth: 1)
-                        shape.inset(by: 1).strokeBorder(.white, lineWidth: 2)
-                    } else {
-                        shape.strokeBorder(selected ? .white : colors.accent, lineWidth: 2)
-                    }
-                } else if selected && colors.contrast {
-                    shape.strokeBorder(.white, lineWidth: 2)
+                if colors.contrast && selected { surface.strokeBorder(.white) }
+                if pending || (enabled && focused) {
+                    shape.inset(by: selected ? 0 : 1)
+                        .strokeBorder(colors.accent, lineWidth: colors.contrast ? 3 : 2)
+                    if selected { shape.inset(by: 1).strokeBorder(.white, lineWidth: 1.5) }
                 }
             }
             .overlay(alignment: .bottom) {
                 if selected && differentiate {
-                    Capsule().fill(.white).frame(width: 16, height: 2).padding(.bottom, 2)
+                    Capsule().fill(.white).frame(width: 16, height: 2).padding(.bottom, 4)
                         .allowsHitTesting(false)
                 }
             }
-            // Keep the track margin inside the button so edge clicks reach the same action.
-            .padding(insetEdges, 3)
             .contentShape(Rectangle())
             .onHover(perform: updateHover)
     }
@@ -118,6 +108,7 @@ struct ThresholdReductionRow: View {
             .padding(.leading, -8)
             .focusable()
             .focused($focused)
+            .onDisappear { focused = false }
             .focusEffectDisabled()
             .onKeyPress(.space, phases: .down) { key in
                 guard key.modifiers.isEmpty else { return .ignored }
@@ -143,25 +134,84 @@ struct TimerShortcut: View {
     let restarting: Bool
     let colors: Palette
     let focused: Bool
+    var restartEnd: String? = nil
+    var compact = false
     let choose: () -> Void
+
+    private func label(_ text: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: restarting ? "arrow.clockwise" : "play.fill")
+                .imageScale(restarting ? .medium : .small)
+            Text(text)
+        }
+        .font(.callout.weight(.medium))
+        .frame(minHeight: 28)
+    }
 
     var body: some View {
         let title = restarting ? tr("timer.restart") + SessionPresentation.duration(minutes)
                                : SessionPresentation.repeatLabel(minutes)
         Button(action: choose) {
-            HStack(spacing: 5) {
-                Image(systemName: restarting ? "arrow.clockwise" : "play.fill")
-                    .imageScale(restarting ? .medium : .small)
-                Text(title)
+            if let restartEnd {
+                let short = label(tr("timer.restartUntil", restartEnd))
+                ViewThatFits(in: .horizontal) {
+                    label(title + " · " + tr("time.untilLower") + restartEnd)
+                    short
+                    short.fontWidth(.condensed)
+                }
+                .monospacedDigit()
+                .lineLimit(1)
+                // Leave room for Space and the time difference, even before focus.
+                .frame(maxWidth: compact ? 196 : 272)
+            } else {
+                label(title)
             }
-            .font(.callout.weight(.medium))
-            .frame(minHeight: 28)
         }
-        .buttonStyle(ActionButtonStyle(colors: colors, inset: 0, focused: focused, tinted: true))
+        .buttonStyle(ActionButtonStyle(colors: colors, inset: 0, focused: focused, prominent: !restarting))
         .fixedSize()
-        .keyboardAction(choose)
-        .focusEffectDisabled()
         .accessibilityLabel(title)
+    }
+}
+
+private struct SpaceKey: View {
+    let colors: Palette
+    let compact: Bool
+    var symbol = false
+
+    var body: some View {
+        Group {
+            if symbol { Image(systemName: "space").frame(width: 17) }
+            else { Text(tr("input.space")) }
+        }
+        .font(.subheadline.weight(.medium))
+        .padding(.horizontal, compact ? 3 : 5)
+        .frame(height: 18)
+        .background(colors.control, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .fixedSize()
+    }
+}
+
+/// Keep the action verb visible beside the shortcut, even in the status panel.
+private struct ActionHint: View {
+    let text: String
+    let keyboard: Bool
+    let compact: Bool
+    let colors: Palette
+
+    private func hint(symbol: Bool) -> some View {
+        HStack(spacing: compact ? 4 : 6) {
+            if keyboard { SpaceKey(colors: colors, compact: compact, symbol: symbol) }
+            Text(text)
+        }
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            hint(symbol: false)
+            hint(symbol: true).font(.subheadline.weight(.medium))
+            hint(symbol: true).font(.subheadline.weight(.medium)).fontWidth(.condensed)
+        }
+        .lineLimit(1)
     }
 }
 
@@ -169,6 +219,8 @@ private struct TimerChoices: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @FocusState private var focusedPreset: Int?
     @State private var navigation = PresetNavigation()
+    // A request can disable the row before SwiftUI publishes a Tab or arrow move.
+    @State private var keyChoice: Int?
     @State private var hoveredPreset: Int?
     @FocusState private var shortcutFocused: Bool
     @State private var shortcutHovered = false
@@ -182,6 +234,8 @@ private struct TimerChoices: View {
     // Installation and authorization can delay the start by an arbitrary amount.
     private var canPreview: Bool { model.canStart && model.installation == .ready }
 
+    private var comparingPresets: Bool { hoveredPreset != nil || focusedPreset != nil }
+
     private var inputTarget: PresetNavigation.Target? {
         let shortcut = model.presentation.selectedMinutes ?? model.repeatMinutes
         return navigation.target(focused: shortcutFocused ? shortcut : focusedPreset,
@@ -191,8 +245,8 @@ private struct TimerChoices: View {
 
     private enum Preview {
         case unlimited
-        case until(String)
-        case change(SessionPresentation.EndChange)
+        case until(String, start: String?)
+        case change(SessionPresentation.EndChange, clock: String)
         case both(keyboard: Int, pointer: Int)
     }
 
@@ -206,27 +260,30 @@ private struct TimerChoices: View {
             minutes = value
         }
         if minutes == 0 {
-            // The window already spells out “Без таймера” under the infinity symbol.
-            if !compact, model.presentation.selectedMinutes == nil, case .pointer = target { return nil }
             return .unlimited
         }
         guard canPreview else { return nil }
-        if let change = model.presentation.endChange(for: minutes, at: now) { return .change(change) }
-        if case .pointer = target, !(shortcutHovered && model.repeatMinutes == minutes) { return nil }
-        return .until(SessionPresentation.projectedEnd(for: minutes, at: now))
+        if let change = model.presentation.endChange(for: minutes, at: now, includingDay: true) {
+            return .change(change, clock: SessionPresentation.projectedEnd(for: minutes, at: now))
+        }
+        // On a running timer the banner already shows an unchanged end.
+        if case .pointer = target, model.presentation.deadline != nil { return nil }
+        let start = model.showsEndTimeLabel ? SessionPresentation.projectedStart(for: minutes, at: now) : nil
+        return .until(SessionPresentation.projectedEnd(for: minutes, at: now, includingDay: true), start: start)
     }
 
     private var disabledReason: String? {
         guard !model.canStart else { return nil }
+        if model.showsTimerChoices { return model.activity?.title }
         return model.notice?.block ?? model.notice?.error ?? model.startProblem
     }
 
     private var heading: String {
-        guard canPreview else { return tr("timer.sessionDuration") }
+        guard model.showsTimerChoices, model.installation == .ready else { return tr("timer.sessionDuration") }
         switch model.presentation.selectedMinutes {
         case nil: return tr("action.startSession")
         case 0: return tr("timer.set")
-        default: return tr("timer.change")
+        default: return compact ? tr("timer.shortTitle") : tr("timer.change")
         }
     }
 
@@ -234,22 +291,13 @@ private struct TimerChoices: View {
         if minutes == 0 { return showTime ? Text(tr("timer.none")) : Text(Image(systemName: "infinity")) }
         let duration = Text(SessionPresentation.duration(minutes)).fontWeight(.semibold)
         guard showTime else { return duration }
-        let end = SessionPresentation.projectedEnd(for: minutes, at: now)
+        let end = SessionPresentation.projectedEnd(for: minutes, at: now, includingDay: true)
         return Text("\(duration) · \(tr("time.preposition")) \(end)")
-    }
-
-    private var spaceKey: some View {
-        Text(tr("input.space"))
-            .font(.subheadline.weight(.medium))
-            .padding(.horizontal, compact ? 3 : 5)
-            .frame(height: 18)
-            .background(colors.control, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .fixedSize()
     }
 
     private func inputPair(_ key: Int, _ pointer: Int, at now: Date, showTime: Bool, short: Bool = false) -> some View {
         HStack(spacing: compact ? 3 : 5) {
-            spaceKey
+            SpaceKey(colors: colors, compact: compact)
             destination(key, at: now, showTime: showTime).foregroundStyle(colors.text)
             colors.line.frame(width: 1, height: 13).padding(.horizontal, compact ? 0 : 3)
             if short { Image(systemName: "cursorarrow") } else { Text(tr("input.click")) }
@@ -260,7 +308,6 @@ private struct TimerChoices: View {
     }
 
     @ViewBuilder private func previewLabel(_ preview: Preview, keyboard: Bool, at now: Date) -> some View {
-        if keyboard { spaceKey }
         switch preview {
         case .both(let key, let pointer):
             ViewThatFits(in: .horizontal) {
@@ -269,15 +316,31 @@ private struct TimerChoices: View {
                 inputPair(key, pointer, at: now, showTime: false, short: true)
             }
         case .unlimited:
+            let label = model.presentation.deadline != nil ? model.presentation.actionLabel(for: 0) : tr("timer.none")
+            ActionHint(text: label, keyboard: keyboard, compact: compact, colors: colors)
+                .foregroundStyle(keyboard ? colors.text : colors.secondary)
+        case .until(let end, let start):
+            if keyboard { SpaceKey(colors: colors, compact: compact) }
             ViewThatFits(in: .horizontal) {
-                if model.presentation.deadline != nil { Text(model.presentation.actionLabel(for: 0)) }
-                Text(tr("timer.none"))
+                if let start {
+                    HStack(spacing: 4) {
+                        if !keyboard { Image(systemName: "clock").padding(.trailing, 2) }
+                        Text(start)
+                        Text("–")
+                        Text(end).fontWeight(.semibold).foregroundStyle(colors.text)
+                    }
+                }
+                if keyboard {
+                    Text(tr("time.untilLower") + end).foregroundStyle(colors.text)
+                } else {
+                    Label(tr("time.until") + end, systemImage: "clock")
+                }
             }
-            .foregroundStyle(keyboard ? colors.text : colors.secondary)
-        case .until(let end):
-            if keyboard { Text(tr("time.untilLower") + end).foregroundStyle(colors.text) }
-            else { Label(tr("time.until") + end, systemImage: "clock") }
-        case .change(let change):
+        case .change(let change, let clock):
+            if keyboard {
+                SpaceKey(colors: colors, compact: compact,
+                         symbol: compact && change.showsInterval && change.proposed != clock)
+            }
             let proposed = Text(change.proposed).fontWeight(.semibold).foregroundStyle(colors.text)
             ViewThatFits(in: .horizontal) {
                 if (!compact || !change.showsInterval), change.current != change.proposed {
@@ -301,7 +364,15 @@ private struct TimerChoices: View {
                         Text(change.signedInterval)
                     }
                     .font(.subheadline.weight(.medium))
-                    .fontWidth(usesDayPeriod ? .condensed : .standard)
+                    .fontWidth(usesDayPeriod || change.proposed != clock ? .condensed : .standard)
+                    if change.proposed != clock {
+                        HStack(spacing: 4) {
+                            Text(clock).fontWeight(.semibold).foregroundStyle(colors.text)
+                            Text(change.signedInterval)
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .fontWidth(.condensed)
+                    }
                 }
                 proposed
             }
@@ -322,46 +393,55 @@ private struct TimerChoices: View {
 
     private func timerMark(restarting: Bool) -> some View {
         Image(systemName: restarting ? "arrow.clockwise" : "checkmark")
-            .font(.system(size: compact ? 9 : 10, weight: .semibold))
-            .frame(width: compact ? 9 : 11)
+            .font(.system(size: compact ? 8 : 10, weight: .semibold))
+            .frame(width: compact ? 8 : 11)
             .accessibilityHidden(true)
+    }
+
+    // Emphasize the number without splitting the localized duration into separate labels.
+    private func durationTitle(_ duration: String) -> some View {
+        var title = AttributedString(duration)
+        let unit = title.characters.firstIndex { !$0.isNumber } ?? title.endIndex
+        title[..<unit].font = .system(size: compact ? 14 : 16, weight: .semibold, design: .rounded)
+        return Text(title)
+            .font((compact ? Font.subheadline : .callout).weight(.medium))
     }
 
     @ViewBuilder private func presetLabel(_ minutes: Int, selected: Bool, now: Date) -> some View {
         let duration = SessionPresentation.duration(minutes)
-        let font = (compact ? Font.callout : .body).weight(selected ? .semibold : .medium)
         VStack(spacing: compact ? 1 : 2) {
             if minutes == 0 {
+                let hasCaption = selected || model.showsRemoveTimerLabel
                 Image(systemName: "infinity")
-                    .font((compact ? Font.title3 : .body).weight(.medium))
+                    .font((compact || hasCaption ? Font.title3 : .title).weight(.medium))
                     .frame(minHeight: 16)
-                if !compact || selected {
+                if hasCaption {
                     HStack(spacing: 2) {
-                        if selected { timerMark(restarting: false) }
-                        if !compact { Text(duration).font(.subheadline) }
+                        if selected {
+                            timerMark(restarting: false)
+                            if !compact { Text(duration) }
+                        } else {
+                            Text(compact ? tr("timer.clearShort") : tr("timer.clear"))
+                        }
                     }
+                    .font(.subheadline)
+                    // The checkmark replaces the caption without moving the symbol.
+                    .frame(minHeight: 14)
                     .foregroundStyle(.secondary)
                 }
             } else {
                 let end = model.presetEnd(for: minutes, at: now)
-                let restart = selected && canPreview ? model.presentation.restartPreview(for: inputTarget, at: now) : nil
-                // In the popover a 12-hour time needs the entire second line for AM or PM.
-                let markAbove = selected && end != nil && compact && usesDayPeriod
-                let narrow = markAbove && minutes < 60
-                HStack(spacing: 2) {
-                    if markAbove { timerMark(restarting: restart != nil) }
-                    Text(duration)
-                        .font(narrow ? .subheadline.weight(.semibold) : font)
-                        .fontWidth(narrow ? .condensed : .standard)
-                }
+                durationTitle(duration)
                 if let end {
-                    HStack(spacing: compact ? 2 : 3) {
-                        if selected && !markAbove { timerMark(restarting: restart != nil) }
-                        let prefix = compact || usesDayPeriod || selected || L10n.language == .english
-                            ? "" : tr("time.untilLower")
-                        Text(prefix + (restart ?? end))
+                    // When Restart carries its own forecast, leave the current end checked.
+                    let restart = selected && comparingPresets && canPreview
+                        ? model.presentation.restartPreview(for: inputTarget, at: now) : nil
+                    HStack(spacing: compact ? (usesDayPeriod ? 1 : 2) : 3) {
+                        if selected { timerMark(restarting: restart != nil) }
+                        Text(restart ?? end)
                             .fontWidth(compact && usesDayPeriod ? .condensed : .standard)
                             .monospacedDigit()
+                            .minimumScaleFactor(0.91)
                     }
                     .foregroundStyle(.secondary)
                 } else if selected && model.awaitingTimerResult {
@@ -380,49 +460,55 @@ private struct TimerChoices: View {
     }
 
     private func hint(for minutes: Int, at now: Date) -> String {
+        if minutes == 0, model.state.mode == .normal, model.canToggle { return model.untimedStartHint }
         guard canPreview else { return disabledReason ?? "" }
         if minutes == 0 {
-            return model.presentation.deadline == nil ? "" : tr("timer.clearHint")
+            return model.presentation.deadline == nil ? "" : model.lidBehavior.removeTimerHint
         }
         let action = minutes == model.presentation.selectedMinutes ? tr("timer.restartHint") : tr("timer.startHint")
         let change = model.presentation.endChange(for: minutes, at: now)
-        let end = change?.proposed ?? SessionPresentation.projectedEnd(for: minutes, at: now)
+        let end = SessionPresentation.projectedEnd(for: minutes, at: now, includingDay: true)
         let hint = tr("timer.endHint", action, end)
         guard let change else { return hint }
         let comparison = change.showsInterval ? ", " + change.spokenDifference : ""
-        return tr("timer.compareHint", hint, change.current, comparison)
+        let current = model.presentation.deadline.map {
+            SessionPresentation.timedText(change.current, endingAt: $0, at: now)
+        } ?? change.current
+        return tr("timer.compareHint", hint, current, comparison)
     }
 
-    private func preset(at index: Int, in group: Range<Int>, now: Date) -> some View {
-        var insetEdges: Edge.Set = .vertical
-        if index == group.first { insetEdges.insert(.leading) }
-        if index == group.last { insetEdges.insert(.trailing) }
-        let minutes = Voyager.presets[index]
+    private func preset(_ minutes: Int, now: Date) -> some View {
         let presentation = model.presentation
         let selected = presentation.selectedMinutes == minutes
         let elapsed = selected && model.awaitingTimerResult
-        let value = selected ? (elapsed ? tr("timer.timeUp") : presentation.endLabel) : nil
+        let value = selected ? (elapsed ? tr("timer.timeUp") : presentation.endLabel(at: now)) : nil
         let requested = pending?.minutes == minutes
         let action = model.startLabel(for: minutes)
         let context = model.menuContext
-        return Button {
-            model.choose(minutes, from: context)
-        } label: {
-            presetLabel(minutes, selected: selected, now: now)
-                .padding(.horizontal, compact ? 2 : 3)
-                .frame(minWidth: 0, maxWidth: .infinity, minHeight: compact ? 40 : 44)
-                .contentShape(Rectangle())
+        // A held click belongs to the command shown on mouse-down. Keep
+        // keyboard focus outside the button so it survives a delayed reply.
+        let enabled = model.canChoose(minutes)
+        return ZStack {
+            Button {
+                model.choose(minutes, from: context)
+            } label: {
+                presetLabel(minutes, selected: selected, now: now)
+                    .padding(.horizontal, 3)
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: compact ? 46 : 50)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(DurationStyle(selected: selected && !elapsed, pending: requested, colors: colors,
+                                       focused: focusedPreset == minutes,
+                                       hovered: hoveredPreset == minutes) { inside in
+                if inside { hoveredPreset = minutes }
+                else if hoveredPreset == minutes { hoveredPreset = nil }
+            })
+            .disabled(!enabled)
+            .id(context)
         }
-        .buttonStyle(DurationStyle(selected: selected && !elapsed, pending: requested, insetEdges: insetEdges, colors: colors,
-                                   focused: focusedPreset == minutes,
-                                   hovered: hoveredPreset == minutes) { inside in
-            if inside { hoveredPreset = minutes }
-            else if hoveredPreset == minutes { hoveredPreset = nil }
-        })
-        // SwiftUI can deliver mouse-up to the replacement action at the same
-        // position. End the old press when the session it would edit ends.
-        .id(model.finishedSessions)
-        .focusable(model.canChoose(minutes))
+        // Keep the new target eligible while the service answers. The previous
+        // target must also survive until SwiftUI clears or moves its focus.
+        .focusable(enabled || (requested && keyChoice == minutes) || (pending != nil && focusedPreset == minutes))
         .focused($focusedPreset, equals: minutes)
         .focusEffectDisabled()
         // Arrows move the preview. Only an explicit press starts or restarts a session.
@@ -430,14 +516,27 @@ private struct TimerChoices: View {
             guard model.canChooseDuration,
                   key.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) else { return .ignored }
             let forward = (key.key == .rightArrow) == (layoutDirection == .leftToRight)
-            if let next = navigation.move(from: focusedPreset ?? minutes, forward: forward, canChoose: model.canChoose) {
-                focusedPreset = next
+            // Move in the same key loop as Tab so the very next event reaches
+            // the new button. Keep the pending SwiftUI move for indirect input.
+            if let next = navigation.move(from: minutes, forward: forward, canChoose: model.canChoose) {
+                if let window = NSApp.currentEvent?.window,
+                   let current = window.firstResponder as? NSView,
+                   let neighbor = forward ? current.nextValidKeyView : current.previousValidKeyView,
+                   neighbor !== current, window.makeFirstResponder(neighbor) {
+                    navigation.reset()
+                } else {
+                    focusedPreset = next
+                }
             }
             return .handled
         }
         .onKeyPress(.space, phases: .down) { key in
             guard key.modifiers.isEmpty, model.canChooseDuration else { return .ignored }
-            model.choose(navigation.keyboardTarget(focusedPreset) ?? minutes, from: context)
+            // The button receiving Space already knows about a preceding Tab.
+            let target = navigation.pending ?? minutes
+            keyChoice = target
+            model.choose(target, from: context)
+            if !model.working { keyChoice = nil }
             return .handled
         }
         .help(disabledReason ?? action)
@@ -445,34 +544,6 @@ private struct TimerChoices: View {
         .accessibilityHint(hint(for: minutes, at: now))
         .accessibilityAddTraits(selected && !elapsed ? .isSelected : [])
         .accessibilityValue(Text(value ?? ""), isEnabled: value != nil)
-        .disabled(!model.canChoose(minutes))
-    }
-
-    private func highlights(_ minutes: Int) -> Bool {
-        (!model.awaitingTimerResult && model.presentation.selectedMinutes == minutes) || pending?.minutes == minutes ||
-            (model.canStart && (hoveredPreset == minutes || focusedPreset == minutes))
-    }
-
-    private func presetGroup(_ indices: Range<Int>, at now: Date) -> some View {
-        HStack(spacing: 0) {
-            ForEach(indices, id: \.self) { index in
-                let minutes = Voyager.presets[index]
-                preset(at: index, in: indices, now: now)
-                    .overlay(alignment: .leading) {
-                        if index > indices.lowerBound, !highlights(minutes), !highlights(Voyager.presets[index - 1]) {
-                            colors.line.frame(width: 1, height: compact ? 20 : 21)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                    }
-            }
-        }
-        .background(colors.control, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay {
-            if colors.contrast {
-                RoundedRectangle(cornerRadius: 11).strokeBorder(colors.line).allowsHitTesting(false)
-            }
-        }
     }
 
     private func warning(_ notice: VoyagerModel.Notice) -> some View {
@@ -494,9 +565,32 @@ private struct TimerChoices: View {
         .font(notice.error != nil && notice.event != nil ? .subheadline : .callout)
     }
 
+    private func isHighlighted(_ minutes: Int) -> Bool {
+        (!model.awaitingTimerResult && minutes == model.presentation.selectedMinutes) ||
+            minutes == pending?.minutes || (model.canStart && (minutes == focusedPreset || minutes == hoveredPreset))
+    }
+
+    private var presetSurface: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return shape.fill(colors.control.opacity(model.canStart || pending != nil ? 1 : 0.6))
+            .overlay { if colors.contrast { shape.strokeBorder(colors.line) } }
+    }
+
+    @ViewBuilder private func restartHint(_ change: SessionPresentation.EndChange, keyboard: Bool) -> some View {
+        if change.showsInterval {
+            let difference = change.difference
+            let text = compact ? change.signedInterval : difference.prefix(1).uppercased() + difference.dropFirst()
+            ActionHint(text: text, keyboard: keyboard, compact: compact, colors: colors)
+        } else if keyboard {
+            SpaceKey(colors: colors, compact: compact)
+        } else {
+            Text(heading)
+        }
+    }
+
     private func choices(at now: Date) -> some View {
         let selected = model.presentation.selectedMinutes
-        let showsRestart = (selected ?? 0) > 0 && model.canStart
+        let showsRestart = (selected ?? 0) > 0 && model.showsTimerChoices
         let shortcut = showsRestart ? selected : model.repeatMinutes
         // Let two warnings fit without scrolling. Keep the full row for a clickable action.
         let reduction = model.startThresholdReduction
@@ -505,6 +599,10 @@ private struct TimerChoices: View {
         let candidate = preview(target, at: now)
         let keyboard = if case .keyboard = target { true } else { false }
         let mixed = if case .both = candidate { true } else { false }
+        // The checked preset names the current deadline. Put the new one on
+        // Restart, unless the user is comparing a specific duration instead.
+        let restart = showsRestart && canPreview && !comparingPresets
+            ? selected.flatMap { model.presentation.endChange(for: $0, at: now, includingDay: true) } : nil
         let keepsHeading = shortcut == nil && reduction == nil && !mixed
         return VStack(alignment: .leading, spacing: smallHeading ? 3 : compact ? 4 : 6) {
             HStack(spacing: mixed && compact ? 3 : 6) {
@@ -516,43 +614,88 @@ private struct TimerChoices: View {
                 } else if let reduction {
                     ThresholdReductionRow(reduction: reduction, colors: colors, apply: model.applyThresholdReduction)
                         .font(compact ? .callout : .body)
+                } else if compact, let block = model.notice?.block {
+                    // There is no lower threshold to offer. Use the inactive heading
+                    // for the next step so the lid choice is still available.
+                    StatusLine(text: block, symbol: "exclamationmark.triangle", color: colors.warning)
+                        .font(.callout)
                 } else if keepsHeading || candidate == nil {
                     Text(heading)
                 }
                 if keepsHeading { Spacer(minLength: 0) }
                 if let candidate {
-                    previewLabel(candidate, keyboard: keyboard, at: now)
-                        .monospacedDigit()
+                    Group {
+                        if let restart { restartHint(restart, keyboard: keyboard) }
+                        else { previewLabel(candidate, keyboard: keyboard, at: now) }
+                    }
+                    .monospacedDigit()
+                    .foregroundStyle(colors.secondary)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
+                    .accessibilityHidden(true)
+                } else if keepsHeading && !tight && model.showsEndTimeLabel {
+                    // Explain the second row once. The pointer or keyboard preview
+                    // takes over this space without moving the duration buttons.
+                    Label(SessionPresentation.presetEndHeading(at: now), systemImage: "clock")
+                        .font(.callout)
                         .foregroundStyle(colors.secondary)
-                        .font(.callout.weight(.medium))
-                        .lineLimit(1)
                         .accessibilityHidden(true)
                 }
                 if let minutes = shortcut {
                     let context = model.menuContext
-                    Spacer(minLength: 0)
-                    TimerShortcut(minutes: minutes, restarting: showsRestart, colors: colors, focused: shortcutFocused) {
+                    let activate = {
                         guard showsRestart ? model.presentation.selectedMinutes == minutes
                                            : model.repeatMinutes == minutes else { return }
                         model.choose(minutes, from: context)
                     }
+                    Spacer(minLength: 0)
+                    // A held click belongs to the original timer.
+                    ZStack {
+                        TimerShortcut(minutes: minutes, restarting: showsRestart, colors: colors,
+                                      focused: shortcutFocused, restartEnd: restart?.proposed,
+                                      compact: compact, choose: activate)
+                            .id(context)
+                    }
+                    .keyboardAction(activate)
                     .focused($shortcutFocused)
+                    .focusEffectDisabled()
+                    .disabled(!model.canChoose(minutes))
                     .onHover { shortcutHovered = $0 }
                     .onDisappear { shortcutHovered = false }
-                    .help(model.presentation.actionLabel(for: minutes))
+                    .help(disabledReason ?? model.presentation.actionLabel(for: minutes))
                     .accessibilityHint(hint(for: minutes, at: now))
-                    .id(model.finishedSessions)
                 }
             }
             .font(.body.weight(.medium))
-            .frame(minHeight: smallHeading ? nil : 29)
-            // The first choice keeps the Mac awake without an end time.
-            HStack(spacing: compact ? 6 : 8) {
-                presetGroup(0..<1, at: now)
-                    .frame(width: compact ? 44 : 100)
-                presetGroup(1..<Voyager.presets.count, at: now)
+            .frame(minHeight: smallHeading ? nil : compact ? 28 : 29)
+            // The row survives when Restart or Repeat disappears. Clear its
+            // focus here before SwiftUI hands Space to the unlimited preset.
+            .onChange(of: shortcut) { _, next in
+                if next == nil { shortcutFocused = false }
             }
-            .disabled(!model.canStart)
+            .onChange(of: model.finishedSessions) { _, _ in shortcutFocused = false }
+            // Starting without a deadline is distinct from choosing how long to run.
+            // Keep each timed command a button so the selected duration can still restart.
+            HStack(spacing: compact ? 6 : 8) {
+                preset(0, now: now)
+                    .frame(width: compact ? 43 : 96)
+                    .background(presetSurface)
+                HStack(spacing: 0) {
+                    ForEach(Voyager.presets.indices.dropFirst(), id: \.self) { index in
+                        let minutes = Voyager.presets[index]
+                        preset(minutes, now: now)
+                            .overlay(alignment: .trailing) {
+                                if index + 1 < Voyager.presets.count, !isHighlighted(minutes),
+                                   !isHighlighted(Voyager.presets[index + 1]) {
+                                    colors.line.frame(width: 1, height: compact ? 24 : 28)
+                                        .allowsHitTesting(false)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                    }
+                }
+                .background(presetSurface)
+            }
         }
     }
 
@@ -564,10 +707,12 @@ private struct TimerChoices: View {
             // Menu commands also remove the shortcut while the request is pending.
             // Release it before SwiftUI moves focus to “Без таймера”.
             if shortcutFocused { shortcutFocused = false }
-            // A mouse click doesn't move SwiftUI's keyboard focus. Retire a
-            // different preview before Space can apply it to the new timer.
-            let target = navigation.focusAfterChoosing(minutes, focused: focusedPreset)
-            if target != focusedPreset { focusedPreset = target }
+            // Mouse clicks can leave a Space hint on the newly started timer.
+            // Keep the keyboard preview only for keyboard navigation.
+            let target = navigation.focusAfterChoosing(minutes, focused: keyChoice ?? focusedPreset)
+            let pointer = NSApp.currentEvent?.type == .leftMouseUp && !NSApp.isFullKeyboardAccessEnabled
+            // The unlimited button becomes unavailable once the timer is removed.
+            focusedPreset = pointer || minutes == 0 ? nil : target
             hoveredPreset = nil
             shortcutHovered = false
         }
@@ -585,11 +730,14 @@ private struct TimerChoices: View {
         .onDisappear {
             // A status change can temporarily replace all the session controls.
             navigation.reset()
-            if compact {
-                shortcutHovered = false
-                hoveredPreset = nil
-                focusedPreset = nil
-            }
+            keyChoice = nil
+            shortcutHovered = false
+            hoveredPreset = nil
+            shortcutFocused = false
+            focusedPreset = nil
+        }
+        .onReceive(model.$activity) { activity in
+            if activity == nil { keyChoice = nil }
         }
         .onChange(of: model.canStart) { _, enabled in
             if !enabled {
@@ -602,8 +750,9 @@ private struct TimerChoices: View {
             if blocked { focusedPreset = nil }
         }
         .onChange(of: model.state.mode) { previous, current in
-            // Don't leave the stopped timer's end time visible under the idle header.
-            if previous == .active, current == .normal, !NSApp.isFullKeyboardAccessEnabled {
+            // A duration changes from editing this timer to starting a new
+            // session. Retire that key target even with Keyboard Navigation on.
+            if previous == .active, current == .normal {
                 focusedPreset = nil
             }
         }
@@ -629,23 +778,30 @@ private struct ActionButtonStyle: ButtonStyle {
     let colors: Palette
     let inset: CGFloat
     let focused: Bool
-    var tinted = false
+    var prominent = false
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        let highlight = colors.accent.opacity(configuration.isPressed ? 0.20 : hovered ? 0.14 : 0.08)
-        let background = tinted ? highlight : (enabled && hovered ? colors.control : .clear)
+        let filled = prominent && enabled
+        let background = filled ? colors.fill : (enabled && hovered ? colors.control : .clear)
         configuration.label
-            .foregroundStyle(enabled ? colors.accent : colors.secondary)
+            .foregroundStyle(filled ? .white : enabled ? colors.accent : colors.secondary)
             .padding(.horizontal, 8)
             .padding(.vertical, inset)
             .contentShape(Rectangle())
-            .background(background, in: shape)
+            .background {
+                shape.fill(background)
+                if filled && (hovered || configuration.isPressed) {
+                    shape.fill(.black.opacity(configuration.isPressed ? 0.18 : 0.08))
+                }
+            }
             .overlay {
                 if enabled && (focused || configuration.isPressed) {
-                    shape.strokeBorder(colors.accent, lineWidth: configuration.isPressed || colors.contrast ? 3 : 2)
+                    shape.inset(by: filled ? 1.5 : 0)
+                        .strokeBorder(filled ? .white : colors.accent,
+                                      lineWidth: configuration.isPressed || colors.contrast ? 3 : 2)
                 }
             }
             .onHover { hovered = $0 }
@@ -666,14 +822,296 @@ extension View {
     }
 }
 
+private extension NSControl {
+    // When another window disables this control, AppKit would otherwise
+    // redirect the next Space to a timer, battery step or navigation button.
+    func clearFocusIfDisabling(_ enabled: Bool) {
+        if !enabled, let window, window.firstResponder === self {
+            window.makeFirstResponder(nil)
+        }
+    }
+}
+
+/// Use equal segments across the full row. A checkmark keeps the selection legible
+/// when macOS removes the accent color from an inactive window.
+struct ConfirmedPicker<Value: Equatable>: NSViewRepresentable {
+    let label: String
+    let options: [(value: Value, title: String, help: String)]
+    let selection: Value
+    let colors: Palette
+    var help: String? = nil
+    var waiting = false
+    // Return the confirmed value (including a rejected change), or nil while waiting for the service.
+    let choose: (Value) -> Value?
+
+    final class Control: NSSegmentedControl {
+        override var isEnabled: Bool { willSet { clearFocusIfDisabling(newValue) } }
+        var choose: ((Int) -> Int?)?
+        private var pressedChoice: ((Int) -> Int?)?
+        private weak var focusWindow: NSWindow?
+        private let mark = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
+        // AppKit centers a segment's image and title together. Reserve the same
+        // width on unselected segments so the titles stay put as the check moves.
+        private lazy var reservedSpace: NSImage? = mark.map { symbol in
+            let blank = NSImage(size: symbol.size, flipped: false) { _ in true }
+            blank.alignmentRect = symbol.alignmentRect
+            return blank
+        }
+        private var confirmed = -1
+
+        override var acceptsFirstResponder: Bool { isEnabled }
+        override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+
+        func show(_ index: Int) {
+            guard index != confirmed else { return }
+            confirmed = index
+            selectedSegment = index
+            for segment in 0..<segmentCount {
+                setImage(segment == index ? mark : reservedSpace, forSegment: segment)
+            }
+        }
+
+        // A tracking loop can process a service reply before mouse-up.
+        // Keep the command that belonged to the segment when it was pressed.
+        override func mouseDown(with event: NSEvent) {
+            let owner = window as? SessionWindow
+            pressedChoice = choose
+            defer {
+                pressedChoice = nil
+                owner?.finishPress(event)
+            }
+            super.mouseDown(with: event)
+        }
+
+        private func request(_ index: Int) {
+            guard isEnabled, index != confirmed, (0..<segmentCount).contains(index),
+                  let choose = pressedChoice ?? choose else { return }
+            let hadFocus = window?.firstResponder === self
+            // Multiple key events can arrive before SwiftUI's next update.
+            if let accepted = choose(index) {
+                show(accepted)
+            } else if hadFocus, let window {
+                // Clear focus before AppKit assigns Space to the next control.
+                focusWindow = window
+                window.makeFirstResponder(nil)
+            }
+        }
+
+        func restoreFocusIfNeeded() {
+            guard let previous = focusWindow else { return }
+            focusWindow = nil
+            if isEnabled, window === previous, previous.isKeyWindow, previous.firstResponder === previous {
+                previous.makeFirstResponder(self)
+            }
+        }
+
+        @objc func selectMode() {
+            let proposed = selectedSegment
+            // AppKit selects on mouse-up. Keep the last confirmed state while the service answers.
+            selectedSegment = confirmed
+            request(proposed)
+        }
+
+        override func keyDown(with event: NSEvent) {
+            guard isEnabled, event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]),
+                  event.specialKey == .leftArrow || event.specialKey == .rightArrow else {
+                super.keyDown(with: event)
+                return
+            }
+            let forward = (event.specialKey == .rightArrow) == (userInterfaceLayoutDirection == .leftToRight)
+            if !event.isARepeat { request(confirmed + (forward ? 1 : -1)) }
+        }
+    }
+
+    func makeNSView(context: Context) -> Control {
+        let control = Control(labels: options.map(\.title), trackingMode: .selectOne,
+                              target: nil, action: #selector(Control.selectMode))
+        control.target = control
+        control.segmentDistribution = .fillEqually
+        control.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        // The extra checkmark must not widen the surrounding Form when the
+        // longest label is selected.
+        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return control
+    }
+
+    func updateNSView(_ control: Control, context: Context) {
+        control.setAccessibilityLabel(label)
+        for (index, option) in options.enumerated() {
+            if control.label(forSegment: index) != option.title {
+                control.setLabel(option.title, forSegment: index)
+            }
+            control.setToolTip(option.help, forSegment: index)
+        }
+        control.choose = { index in
+            guard let value = choose(options[index].value) else { return nil }
+            return options.firstIndex { $0.value == value }
+        }
+        control.selectedSegmentBezelColor = NSColor(colors.fill)
+        if let index = options.firstIndex(where: { $0.value == selection }) { control.show(index) }
+        control.isEnabled = context.environment.isEnabled
+        if !waiting { control.restoreFocusIfNeeded() }
+        control.setAccessibilityHelp(help)
+    }
+}
+
+/// Native pop-ups can dispatch the selected item after a poll has changed the
+/// available commands. Retain the action bound to the menu that actually opened.
+class SessionPopUpButton: NSPopUpButton, NSMenuDelegate {
+    override var isEnabled: Bool { willSet { clearFocusIfDisabling(newValue) } }
+    override var acceptsFirstResponder: Bool { isEnabled }
+    override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+    var choose: ((Int) -> Bool)?
+    private var opened: ((Int) -> Bool)?
+    private weak var focusWindow: NSWindow?
+
+    override func mouseDown(with event: NSEvent) {
+        let owner = window as? SessionWindow
+        super.mouseDown(with: event)
+        owner?.finishPress(event)
+    }
+
+    // While the menu tracks, AppKit handles navigation inside it. Once it
+    // closes, a held key must not reopen it after Escape or a status change.
+    static func isRepeatedOpeningKey(_ event: NSEvent) -> Bool {
+        guard event.isARepeat, event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) else {
+            return false
+        }
+        return event.charactersIgnoringModifiers == " " || event.specialKey == .downArrow || event.specialKey == .upArrow
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard !Self.isRepeatedOpeningKey(event) else { return }
+        super.keyDown(with: event)
+    }
+
+    func menuWillOpen(_ menu: NSMenu) { opened = choose }
+
+    @objc func selectOption(_ item: NSMenuItem) {
+        // AppKit selects the clicked row even when its command is stale.
+        // Match keyboard selection to the checkmark until the model confirms a change.
+        defer {
+            if let confirmed = itemArray.first(where: { $0.state == .on }), confirmed !== selectedItem {
+                select(confirmed)
+            }
+        }
+        let action = opened ?? choose
+        opened = nil
+        guard isEnabled, item.isEnabled else { return }
+        let hadFocus = window?.firstResponder === self
+        // Clear focus before a pending request can move Space to the first preset.
+        if action?(item.tag) == true, hadFocus, let window {
+            focusWindow = window
+            window.makeFirstResponder(nil)
+        }
+    }
+
+    func restoreFocusIfNeeded() {
+        guard let previous = focusWindow else { return }
+        focusWindow = nil
+        if isEnabled, window === previous, previous.isKeyWindow, previous.firstResponder === previous {
+            previous.makeFirstResponder(self)
+        }
+    }
+}
+
+extension LidBehavior {
+    var closingAction: String {
+        self == .allowSleep ? tr("lid.sleepAllowed") : tr("lid.stayAwake")
+    }
+}
+
+/// The lid choice and the session switch have separate hit areas in the popover.
+struct PanelLidPicker: NSViewRepresentable {
+    static var closingLabel: String { tr("lid.onClosing") }
+    private static let modes: [LidBehavior] = [.allowSleep, .keepAwake]
+
+    @ObservedObject var model: VoyagerModel
+    let colors: Palette
+    let showsAction: Bool
+
+    private func title(for mode: LidBehavior) -> String {
+        showsAction ? mode.closingAction : mode.title
+    }
+
+    final class Button: SessionPopUpButton {
+        var shown: VoyagerModel.MenuContext?
+    }
+
+    func makeNSView(context: Context) -> Button {
+        let button = Button(frame: .zero, pullsDown: false)
+        button.autoenablesItems = false
+        button.menu?.delegate = button
+        button.isBordered = false
+        if showsAction {
+            button.alignment = .right
+            button.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        }
+        button.focusRingType = .exterior
+        button.font = .preferredFont(forTextStyle: .callout)
+        if let cell = button.cell as? NSPopUpButtonCell {
+            cell.usesItemFromMenu = false
+            cell.altersStateOfSelectedItem = false
+            cell.menuItem = NSMenuItem(title: title(for: model.lidBehavior), action: nil, keyEquivalent: "")
+        }
+        for (index, mode) in Self.modes.enumerated() {
+            let item = NSMenuItem(title: title(for: mode), action: #selector(Button.selectOption(_:)), keyEquivalent: "")
+            item.tag = index
+            item.target = button
+            button.menu?.addItem(item)
+        }
+        return button
+    }
+
+    func updateNSView(_ button: Button, context: Context) {
+        let shown = model.menuContext
+        let enabled = model.canChangeLidBehavior && context.environment.isEnabled
+        if button.shown?.lidTarget != shown.lidTarget || (!enabled && button.isEnabled) {
+            button.menu?.cancelTracking()
+        }
+        button.shown = shown
+        button.choose = { [model] index in
+            guard Self.modes.indices.contains(index) else { return false }
+            model.chooseLidBehavior(Self.modes[index], from: shown)
+            return model.working
+        }
+        button.isEnabled = enabled
+        if !model.working { button.restoreFocusIfNeeded() }
+        button.toolTip = model.lidHint
+        let current = title(for: shown.session.lid)
+        button.cell?.setAccessibilityLabel(showsAction ? Self.closingLabel : tr("lid.menu"))
+        button.setAccessibilityValue(current as NSString)
+        button.setAccessibilityHelp(model.lidHint)
+        (button.cell as? NSPopUpButtonCell)?.menuItem?.attributedTitle = NSAttributedString(
+            string: current, attributes: [.foregroundColor: NSColor(enabled ? colors.accent : colors.secondary)])
+        for (mode, item) in zip(Self.modes, button.itemArray) {
+            let option = title(for: mode)
+            if item.title != option { item.title = option }
+            item.toolTip = mode.help
+            item.isEnabled = enabled
+            item.state = mode == shown.session.lid ? .on : .off
+            if mode == shown.session.lid && button.selectedItem !== item { button.select(item) }
+        }
+    }
+}
+
 struct SessionControls: View {
     @State private var switchHovered = false
+    @State private var lidHovered = false
     @FocusState private var switchFocused: Bool
+    @FocusState private var retryFocused: Bool
     @FocusState private var externalFocus: SessionPresentation.ExternalAction?
     @ObservedObject var model: VoyagerModel
     let compact: Bool
     let tight: Bool
     let colors: Palette
+
+    private var pendingLid: LidBehavior? {
+        guard !model.terminating, case .request(.changeLidBehavior(let target)) = model.sessionActivity else {
+            return nil
+        }
+        return target
+    }
 
     private var subtitle: String {
         if model.terminating { return tr("activity.quit") }
@@ -683,10 +1121,9 @@ struct SessionControls: View {
         if model.presentation.sessionHasError { return tr("activity.check") }
         if let warning = model.protectionWarning { return warning }
         if model.presentation.readingSleepMode || (model.state.mode == .normal && model.pendingPreset == nil) {
-            if model.lidBehavior == .allowSleep { return tr("lid.untimedOpen") }
-            return tr("lid.untimedClosed")
+            return model.untimedDescription
         }
-        return model.lidBehavior == .allowSleep ? tr("lid.open") : tr("lid.closed")
+        return model.lidBehavior.title
     }
 
     @ViewBuilder private var modeDetail: some View {
@@ -694,14 +1131,6 @@ struct SessionControls: View {
             StatusLine(text: reduction.reason, symbol: "exclamationmark.triangle", color: colors.warning)
         } else if model.sessionActivity == nil, !model.terminating, let block = model.notice?.block {
             StatusLine(text: block, symbol: "exclamationmark.triangle", color: colors.warning)
-        } else if let warning = model.protectionWarning {
-            let unplug = compact && model.state.battery.onBattery == false
-            StatusLine(text: unplug ? tr("power.unplugNotice") : warning,
-                       symbol: SessionPresentation.protectionSymbol, color: colors.warning)
-        } else if switchHovered || switchFocused, model.canToggle, !model.presentation.sessionHasError {
-            Label(model.state.held ? tr("action.endAndAllow") : model.startLabel(for: 0),
-                  systemImage: model.state.held ? "stop.circle" : "infinity")
-                .foregroundStyle(colors.secondary)
         } else {
             Text(subtitle).foregroundStyle(colors.secondary)
         }
@@ -716,120 +1145,148 @@ struct SessionControls: View {
 
     private var switchHint: String {
         guard model.canToggle else { return model.pendingPreset?.title ?? subtitle }
-        if model.state.held {
-            let action = model.presentation.sessionHasError
-                ? tr("switch.checkHint")
-                : (model.lidBehavior == .allowSleep ? tr("switch.openHint")
-                                                   : tr("switch.closedHint"))
-            return model.protectionWarning.map { action + " " + $0 } ?? action
-        }
-        if model.lidBehavior == .allowSleep { return tr("switch.startOpen") }
-        return tr("switch.startClosed")
+        if !model.state.held { return model.untimedStartHint }
+        let action = model.presentation.sessionHasError
+            ? tr("switch.checkHint")
+            : (model.lidBehavior == .allowSleep ? tr("switch.openHint")
+                                               : tr("switch.closedHint"))
+        return model.protectionWarning.map { action + " " + $0 } ?? action
     }
 
-    @ViewBuilder private var modeLabel: some View {
-        let title = Text(tr("switch.awake")).font((compact ? Font.title3 : .title2).weight(.semibold))
-        if compact {
-            VStack(alignment: .leading, spacing: 3) {
-                title
-                modeDetail.font(.callout).fixedSize(horizontal: false, vertical: true)
-            }
+    private var modeLabel: some View {
+        Text(tr("switch.awake")).font((compact ? Font.title3 : .title2).weight(.semibold))
+            .fixedSize()
+    }
+
+    @ViewBuilder private var switchAction: some View {
+        if switchFocused || (switchHovered && !model.state.held) {
+            ActionHint(text: switchHelp, keyboard: switchFocused, compact: compact, colors: colors)
+                .foregroundStyle(colors.accent)
         } else {
-            HStack(spacing: 10) {
-                title.fixedSize()
-                if switchHovered || switchFocused || model.protectionWarning != nil || model.notice?.block != nil ||
-                    model.sessionActivity != nil || model.terminating || model.awaitingTimerResult ||
-                    model.presentation.sessionHasError {
-                    modeDetail.font(.callout).fixedSize(horizontal: false, vertical: true)
-                }
+            HStack(spacing: 5) {
+                Image(systemName: model.state.held ? "stop.circle" : "infinity")
+                Text(model.state.held ? switchHelp : tr("timer.none"))
             }
+            .foregroundStyle(switchHovered ? colors.accent : colors.secondary)
+        }
+    }
+
+    private struct SwitchRowStyle: ButtonStyle {
+        let colors: Palette
+        let hovered: Bool
+
+        func makeBody(configuration: Configuration) -> some View {
+            let fill = configuration.isPressed ? colors.accent.opacity(0.13) : hovered ? colors.control : .clear
+            configuration.label.background(fill, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
     }
 
     private var lidPicker: some View {
-        let context = model.menuContext
-        let selection = Binding(get: { model.lidBehavior }, set: { model.chooseLidBehavior($0, from: context) })
-        return Picker(tr("lid.when"), selection: selection) {
-            Text(tr("lid.open")).tag(LidBehavior.allowSleep)
-                .help(tr("lid.openHelp"))
-            Text(tr("lid.closed")).tag(LidBehavior.keepAwake)
-                .help(tr("lid.closedHelp"))
+        var shown = model.menuContext
+        let modes: [LidBehavior] = [.allowSleep, .keepAwake]
+        return ConfirmedPicker(label: tr("lid.when"), options: modes.map { ($0, $0.title, $0.help) },
+                               selection: model.lidBehavior, colors: colors, help: model.lidHint,
+                               waiting: model.working) { mode in
+            model.chooseLidBehavior(mode, from: shown)
+            guard !model.working else { return nil }
+            // Advance this control's command only after a synchronous preference change.
+            if model.lidBehavior == mode { shown = model.menuContext }
+            return model.lidBehavior
         }
-        .pickerStyle(.segmented)
         .controlSize(.large)
-        .tint(colors.fill)
-        .labelsHidden()
-        .modifier(AdjustmentKeys { selection.wrappedValue = $0 ? .keepAwake : .allowSleep })
-        .modifier(SettingsFocus(colors: colors, outset: 3))
-        .frame(maxWidth: .infinity)
-        .accessibilityHint(model.lidHint)
-        .disabled(!model.canChangeLidBehavior)
+        .disabled(!model.canChangeLidBehavior || model.presentation.readingSleepMode)
         .id(model.finishedSessions)
     }
 
     private var modeSwitch: some View {
-        let verticalInset: CGFloat = tight ? 2 : 5
+        let verticalInset: CGFloat = compact ? 0 : tight ? 2 : 5
         let context = model.menuContext
         let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-        return Toggle(isOn: Binding(get: { model.state.held }, set: { desired in
-            if desired != model.state.held { model.toggle(from: context) }
-        })) {
-            HStack(spacing: 10) {
+        let control = HStack(spacing: 8) {
+            HStack(spacing: compact ? 6 : 10) {
                 modeLabel
                 Spacer(minLength: 0)
-                if model.sessionActivity != nil && model.pendingPreset == nil {
-                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                if model.sessionActivity != nil && model.pendingPreset == nil && !(compact && pendingLid != nil) {
+                    // The switch is disabled while its request is in flight, the indicator is active.
+                    ProgressView().controlSize(.small).environment(\.isEnabled, true).accessibilityHidden(true)
+                }
+                if model.sessionStatusRow(compact: compact) == .toggle {
+                    modeDetail.font(.callout).fixedSize(horizontal: false, vertical: true)
+                } else if model.canToggle {
+                    switchAction.font(.callout)
                 }
             }
+            .allowsHitTesting(false)
             .accessibilityHidden(true)
+            Toggle(isOn: Binding(get: { model.state.held }, set: { desired in
+                if desired != model.state.held { model.toggle(from: context) }
+            })) { modeLabel }
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .tint(colors.fill)
+            .controlSize(.large)
+            .accessibilityHint(switchHint)
         }
-        .toggleStyle(.switch)
-        .tint(colors.fill)
-        // In the idle layout the first timer button already offers the same
-        // action. During a session the switch is the only way to stop here.
-        .focusable(model.state.held || NSApp.isFullKeyboardAccessEnabled)
-        .focused($switchFocused)
-        .focusEffectDisabled()
-        .onKeyPress(.space, phases: .down) { key in
-            guard key.modifiers.isEmpty, model.canToggle else { return .ignored }
-            switchFocused = false
-            model.toggle(from: context)
-            return .handled
-        }
-        .controlSize(.large)
-        .frame(minHeight: 30)
+        .frame(minHeight: compact ? 28 : 30)
         .padding(.horizontal, 8)
         .padding(.vertical, verticalInset)
-        .background(switchHovered && model.canToggle ? colors.control : .clear, in: shape)
         .overlay {
             if switchFocused && model.canToggle {
-                shape.strokeBorder(colors.accent, lineWidth: 2).allowsHitTesting(false)
+                shape.strokeBorder(colors.accent, lineWidth: 2)
+                    .padding(.vertical, compact ? -2 : 0)
+                    .allowsHitTesting(false)
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture { model.toggle(from: context) }
+        .background {
+            // The background catches clicks in the label, gaps and padding.
+            // Keep drags, keyboard focus and accessibility on the switch itself.
+            Button { model.toggle(from: context) } label: {
+                Color.clear.contentShape(Rectangle())
+            }
+            .buttonStyle(SwitchRowStyle(colors: colors, hovered: switchHovered && model.canToggle))
+            .focusable(false)
+            .accessibilityHidden(true)
+        }
         .onHover { switchHovered = $0 }
         .onDisappear { switchHovered = false }
-        .accessibilityLabel(tr("switch.awake"))
         .help(switchHelp)
-        .accessibilityHint(switchHint)
         .disabled(!model.canToggle)
-        .id(model.finishedSessions)
-        .padding(.horizontal, -8)
-        .padding(.vertical, -verticalInset)
+        .id(context.toggleTarget)
+
+        // Keep focus outside the mouse target. Replacing a focused switch
+        // on a service reply would move Space to the first timer.
+        return ZStack { control }
+            .focusable(model.state.held || switchFocused || NSApp.isFullKeyboardAccessEnabled)
+            .focused($switchFocused)
+            .onDisappear { switchFocused = false }
+            .focusEffectDisabled()
+            .onChange(of: model.finishedSessions) { _, _ in switchFocused = false }
+            .onKeyPress(.space, phases: .down) { key in
+                guard key.modifiers.isEmpty else { return .ignored }
+                guard model.canToggle else { return .handled }
+                switchFocused = false
+                // The timer can expire before AppKit delivers Space to the
+                // focused Stop row. Do not turn that press into a new start.
+                model.toggle(from: context)
+                return .handled
+            }
+            .padding(.horizontal, -8)
+            .padding(.vertical, -verticalInset)
     }
 
-    private func choice(_ option: SessionPresentation.ExternalAction, detail: String,
+    private func choice(_ option: SessionPresentation.ExternalAction, detail: String?,
                         blocked: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: blocked ? "shield.slash" : option.symbol).frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(option.title).font(.body.weight(.medium))
-                    Text(detail)
-                        .font(.callout)
-                        .foregroundStyle(blocked ? colors.warning : colors.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if let detail {
+                        Text(detail)
+                            .font(.callout)
+                            .foregroundStyle(blocked ? colors.warning : colors.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -845,13 +1302,47 @@ struct SessionControls: View {
         }
         .padding(.horizontal, -8)
         .accessibilityLabel(option.title)
-        .accessibilityHint(detail)
+        .accessibilityHint(detail ?? "")
+    }
+
+    private var futureLid: some View {
+        HStack(spacing: 6) {
+            Text(tr("lid.future"))
+                .font(.callout)
+                .foregroundStyle(colors.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            lidMenu(showsAction: false)
+        }
+    }
+
+    @ViewBuilder private var transferChoice: some View {
+        if model.lidBehavior == .allowSleep {
+            Text(tr("external.openHint"))
+                .font(.callout).foregroundStyle(colors.secondary).fixedSize(horizontal: false, vertical: true)
+                .padding(.top, tight ? 3 : 7)
+        } else if let reduction = model.transferThresholdReduction {
+            let menu = model.presentation.thresholdMenu
+            // Keep the shortcut separate from the unavailable transfer command.
+            VStack(alignment: .leading, spacing: 0) {
+                choice(.transfer, detail: nil, blocked: true, action: model.takeOver)
+                    .accessibilityHint(reduction.reason)
+                    .disabled(true)
+                ThresholdReductionRow(reduction: reduction, colors: colors) {
+                    model.applyTransferReduction($0, from: menu)
+                }
+                .font(.callout)
+            }
+        } else {
+            let block = model.notice?.block ?? model.startProblem
+            let transfer = block ?? tr("external.transfer", model.sessionThreshold)
+            choice(.transfer, detail: transfer, blocked: block != nil, action: model.takeOver)
+                .disabled(!model.canStart)
+        }
     }
 
     private var external: some View {
         let notice = model.notice
-        let block = notice?.block ?? model.startProblem
-        let transfer = block ?? tr("external.transfer", model.sessionThreshold)
         return VStack(alignment: .leading, spacing: tight ? 2 : 5) {
             VStack(alignment: .leading, spacing: 3) {
                 if let activity = model.activity {
@@ -871,14 +1362,17 @@ struct SessionControls: View {
             // Low charge restricts taking over the session, never releasing the restriction.
             choice(.release, detail: tr("external.allow"), action: model.requestRelease)
                 .disabled(!model.canChange)
-            if model.lidBehavior == .keepAwake {
-                Divider().padding(.leading, 26)
-                choice(.transfer, detail: transfer, blocked: block != nil, action: model.takeOver)
-                    .disabled(!model.canStart)
-            } else {
-                Text(tr("external.openHint"))
-                    .font(.callout).foregroundStyle(colors.secondary).fixedSize(horizontal: false, vertical: true)
-            }
+            Divider()
+            futureLid
+            // Reserve room for the reduction button. A shorter hint must not
+            // move the lid pop-up or the release action under the pointer.
+            transferChoice
+                .frame(minHeight: tight ? nil : 59, alignment: .topLeading)
+        }
+        // A power or lid change can replace the focused action. AppKit would
+        // otherwise send the next Space or arrow key to the battery menu.
+        .onChange(of: model.canStart) { _, allowed in
+            if !allowed, externalFocus == .transfer { externalFocus = nil }
         }
     }
 
@@ -903,6 +1397,8 @@ struct SessionControls: View {
                 .controlSize(.large)
                 .fixedSize()
                 .keyboardAction(model.retryCheck)
+                .focused($retryFocused)
+                .onDisappear { retryFocused = false }
                 .disabled(checking || model.working || model.terminating || model.hasDialog)
                 .accessibilityHidden(checking)
                 // Keep progress readable even though the underlying button is disabled.
@@ -930,16 +1426,75 @@ struct SessionControls: View {
         }
     }
 
+    private func lidMenu(showsAction: Bool) -> some View {
+        PanelLidPicker(model: model, colors: colors, showsAction: showsAction)
+            .fixedSize(horizontal: !showsAction, vertical: false)
+            .frame(height: 22)
+            .overlay(alignment: .leading) {
+                if showsAction {
+                    Text(PanelLidPicker.closingLabel)
+                        .font(.callout)
+                        .foregroundStyle(colors.secondary)
+                        .padding(.leading, 5)
+                        .accessibilityHidden(true)
+                        .allowsHitTesting(false)
+                }
+            }
+            .background {
+                if lidHovered && model.canChangeLidBehavior {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(colors.control).padding(.horizontal, showsAction ? 0 : -5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .onHover { lidHovered = $0 }
+            .onDisappear { lidHovered = false }
+            .padding(.horizontal, showsAction ? -5 : 0)
+            .padding(.leading, showsAction ? 0 : -3)
+    }
+
+    // Keep an editable lid choice in place during battery warnings. When the
+    // service can't verify the mode, its status still takes precedence.
+    private var panelLid: some View {
+        let showStatus = model.sessionStatusRow(compact: true) == .lid
+        // Keep the AppKit control alive to restore keyboard focus after a reply.
+        return ZStack(alignment: .leading) {
+            lidMenu(showsAction: true)
+                .disabled(showStatus)
+                .allowsHitTesting(!showStatus)
+                .opacity(showStatus ? 0 : 1)
+                .accessibilityHidden(showStatus)
+                .id(model.finishedSessions)
+            if let pendingLid {
+                HStack(spacing: 6) {
+                    Text(PanelLidPicker.closingLabel)
+                    Spacer(minLength: 0)
+                    ProgressView().controlSize(.small)
+                    Text(pendingLid == .allowSleep ? tr("activity.allowLidSleepShort") : tr("activity.keepAwakeShort"))
+                        .fontWeight(.medium)
+                        .foregroundStyle(colors.text)
+                }
+                .font(.callout)
+                .foregroundStyle(colors.secondary)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(subtitle)
+            } else if showStatus {
+                modeDetail.font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
     private var sessionOptions: some View {
-        VStack(alignment: .leading, spacing: tight ? 4 : compact ? 6 : 14) {
+        VStack(alignment: .leading, spacing: compact ? 0 : tight ? 4 : 14) {
             // Neither switch position is reliable until macOS answers.
             if model.presentation.readingSleepMode { modeLabel } else { modeSwitch }
-            if !compact { lidPicker }
+            if compact { panelLid } else { lidPicker }
             TimerChoices(model: model, compact: compact, tight: tight, colors: colors,
                          pending: model.pendingPreset)
         }
-        // Borrow two points from each outer gap only where we show the taller buttons.
-        .padding(.vertical, compact ? -2 : 0)
+        // Keep the timer and command rows in place when splitting the panel switch in two.
+        .padding(.top, compact ? -8 : 0)
+        .padding(.bottom, compact ? -2 : 0)
     }
 
     @ViewBuilder var body: some View {
@@ -951,16 +1506,15 @@ struct SessionControls: View {
                     .foregroundStyle(colors.secondary).fixedSize(horizontal: false, vertical: true)
             }
         case .external:
-            VStack(alignment: .leading, spacing: tight ? 6 : 12) {
-                if !compact { lidPicker }
-                external
-            }
+            external.onDisappear { externalFocus = nil }
         case .recovering:
             retry(model.state.displayError ?? tr("retry.wait"))
         case .otherClient:
             VStack(alignment: .leading, spacing: 7) {
-                Text(tr("status.runningElsewhere")).font(.headline)
-                Text(tr("status.openOther"))
+                let busy = model.presentation.busyWithoutDetails
+                Text(busy ? tr("status.busyTitle") : tr("status.runningElsewhere"))
+                    .font(.headline)
+                Text(busy ? model.serviceDetail : tr("status.openOther"))
                     .foregroundStyle(colors.secondary).fixedSize(horizontal: false, vertical: true)
             }
         case .unknown:

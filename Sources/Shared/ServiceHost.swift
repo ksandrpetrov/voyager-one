@@ -76,6 +76,7 @@ final class ServiceHost: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
         }
         DispatchQueue.main.async {
             self.clients[id] = connection
+            self.engine.connected()
             connection.activate()
         }
         return true
@@ -100,27 +101,31 @@ final class ServiceHost: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
             if engine.deadlinePassed { check() }
         default: break
         }
+        let previousLid = engine.activeLidBehavior
         var state = engine.handle(command, client: client)
-        // The adapter can be unplugged or the timer can expire during a power read.
-        // Verify a new cutoff before either client sees a still-running session.
-        let low = state.threshold.map { state.battery.low(at: $0) } ?? false
-        if (command != .status && state.mode == .active) || engine.deadlinePassed || low {
-            let commandError = state.commandError(for: command)
-            let appliedLevel = state.mode == .active ? state.threshold : nil
-            check()
-            // A rejected change can coincide with a cutoff. Report the resulting
-            // session, keeping the command error unless recovery takes priority.
-            state = engine.handle(.status, client: client)
-            // The new cutoff may have ended this very session. A pending
-            // restore must not erase the acknowledgement in the owner's reply.
-            if case .threshold(let level, _) = command, appliedLevel == level,
-               commandError == nil, state.mode == .recovering {
-                state.threshold = level
-            }
-            if state.error == nil { state.error = commandError }
+        let switchingLid: Bool
+        if case .changeLidBehavior(let target) = command {
+            switchingLid = previousLid != target && state.mode == .active && state.lidBehavior == target
         } else {
-            schedule()
+            switchingLid = false
         }
+        let commandError = state.commandError(for: command)
+        let appliedLevel = state.mode == .active ? state.threshold : nil
+        if command != .status, state.mode == .active, !switchingLid {
+            check()
+            state = engine.handle(.status, client: client)
+        }
+        if let pending = engine.confirmReply(&state, client: client, switchingLid: switchingLid) {
+            checkDisplays(pending)
+        }
+        schedule()
+        // The new cutoff may have ended this very session. A pending
+        // restore must not erase the acknowledgement in the owner's reply.
+        if case .threshold(let level, _) = command, appliedLevel == level,
+           commandError == nil, state.mode == .recovering {
+            state.threshold = level
+        }
+        if state.error == nil { state.error = commandError }
         if case .changeLidBehavior = command, state.mode == .normal, state.error == nil {
             // A power read can outlast the remaining time. No live session
             // confirmed this choice, so keep the previous user preference.
@@ -137,7 +142,10 @@ final class ServiceHost: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
 
     func check() {
         defer { schedule() }
-        guard let check = engine.check() else { return }
+        if let pending = engine.check() { checkDisplays(pending) }
+    }
+
+    private func checkDisplays(_ check: SessionEngine.SleepCheck) {
         let finish: (Int) -> Void = { [weak self] result in
             self?.queue.async { [weak self] in
                 self?.engine.complete(check, noExternalDisplay: result == 0 ? true : (result == 1 ? false : nil))

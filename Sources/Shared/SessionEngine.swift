@@ -47,6 +47,12 @@ final class SessionEngine {
         var threshold: Int
     }
 
+    // Both mechanisms share one lock. During the handoff the previous
+    // session is no longer installed, but its cutoff still applies.
+    private struct EndedDuringSwitch: Error {
+        let reason: Snapshot.AutomaticStop
+    }
+
     private enum ReleaseReason {
         case automatic(Snapshot.AutomaticStop)
         case external, disconnected, unfinished
@@ -81,6 +87,7 @@ final class SessionEngine {
     private var onlyJournalRemains = false
     private var lastFlagRead: TimeInterval = -.infinity
     private var flag: Bool?
+    var activeLidBehavior: LidBehavior? { session == nil ? nil : lidBehavior }
     var deadlinePassed: Bool { session?.deadline.map { $0 <= clock() } == true }
     var nextCheck: TimeInterval? {
         if retryRelease { return 5 }
@@ -138,6 +145,9 @@ final class SessionEngine {
                 retryRelease = false
                 problem = nil
             } catch {
+                // A different app can lift its sleep restriction before the
+                // next retry, even within the three-second power cache.
+                flag = nil
                 retryRelease = true
                 problem = error.localizedDescription
             }
@@ -207,8 +217,13 @@ final class SessionEngine {
         }
     }
 
-    private func checkStart(_ level: Int, battery: Battery) throws {
+    private func checkStart(_ level: Int, continuing previous: Session? = nil) throws {
         guard Voyager.levels.contains(level) else { throw VoyagerError("Недопустимый порог заряда.") }
+        let battery = system.battery()
+        if let previous {
+            if let end = previous.deadline, end <= clock() { throw EndedDuringSwitch(reason: .timer) }
+            if battery.low(at: previous.threshold) { throw EndedDuringSwitch(reason: .battery) }
+        }
         if let message = battery.startProblem(at: level) { throw VoyagerError(message) }
     }
 
@@ -218,7 +233,7 @@ final class SessionEngine {
         guard session == nil || lid == lidBehavior else {
             throw VoyagerError("Режим сна изменился. Проверьте выбор в главном окне.")
         }
-        try checkStart(level, battery: system.battery())
+        try checkStart(level, continuing: previous)
         let alreadyDisabled = try readFlag()
         if session != nil && alreadyDisabled != (lid == .keepAwake) {
             releaseOrRetry(.external)
@@ -232,11 +247,7 @@ final class SessionEngine {
             }
             // Power can change while reading the sleep setting. Once claimed,
             // even a failed takeover would release the previous owner's block.
-            try checkStart(level, battery: system.battery())
-            if let deadline = previous?.deadline, deadline <= clock() {
-                notice = Notice(client: client, reason: .automatic(.timer))
-                throw VoyagerError("Таймер завершён.")
-            }
+            try checkStart(level, continuing: previous)
         }
         do {
             if starting {
@@ -251,7 +262,7 @@ final class SessionEngine {
             }
             // Even the last power read can outlive a change of power source.
             // On a rejected restart keep the previous deadline and its protection.
-            try checkStart(level, battery: system.battery())
+            try checkStart(level, continuing: previous)
         } catch {
             if starting && (idle.held || journal.exists) { releaseOrRetry(nil) }
             throw error
@@ -278,7 +289,7 @@ final class SessionEngine {
             releaseOrRetry(interruptionReason)
             throw VoyagerError("Состояние изменилось. Проверьте режим сна.")
         }
-        try checkStart(running.threshold, battery: system.battery())
+        try checkStart(running.threshold)
         guard !deadlinePassed else { throw VoyagerError("Таймер завершён.") }
         // Both mechanisms require the same exclusive lock. Drop the old one
         // first and recheck the system before claiming the new one. Never take
@@ -287,8 +298,15 @@ final class SessionEngine {
         guard !retryRelease, problem == nil else {
             throw VoyagerError(problem ?? "Завершение сеанса не подтверждено.")
         }
-        try begin(client: running.client, minutes: running.minutes, level: running.threshold,
-                  takeOver: false, lid: target, continuing: running)
+        do {
+            try begin(client: running.client, minutes: running.minutes, level: running.threshold,
+                      takeOver: false, lid: target, continuing: running)
+        } catch let stop as EndedDuringSwitch {
+            // begin has rolled back the unconfirmed mechanism. Never use it
+            // to request sleep, even if the lid closed while we were waiting.
+            notice = Notice(client: running.client, reason: .automatic(stop.reason))
+            throw VoyagerError(stop.reason.rawValue)
+        }
     }
 
     func handle(_ command: Command, client: UUID) -> Snapshot {
@@ -328,6 +346,9 @@ final class SessionEngine {
                 // Only a cutoff verified before expiry belongs to this session.
                 guard !deadlinePassed else { throw VoyagerError("Сеанс уже завершён.") }
                 session?.threshold = level
+                // Verify the live setting before acknowledging this edit. The
+                // cached flag may predate another app taking or releasing control.
+                flag = nil
             case .stop:
                 if pending?.client == client { pending = nil }
                 if session != nil || retryRelease { releaseOrRetry(nil) }
@@ -350,10 +371,13 @@ final class SessionEngine {
         // A power read can outlive the process that owns the session. Never
         // acknowledge a restart or save a new threshold for a lost session.
         if session != nil, let interruption = interruptionReason {
+            // Losing an idle assertion to a new external block is the
+            // opposite of another app removing our global sleep restriction.
+            let reason = idle.held ? "Состояние изменилось. Проверьте режим сна." : interruption.message
             releaseOrRetry(interruption)
             switch command {
             case .begin, .beginOpenLid, .changeLidBehavior, .changeDuration, .threshold:
-                failure = failure ?? interruption.message
+                failure = failure ?? reason
             default: break
             }
         }
@@ -382,6 +406,28 @@ final class SessionEngine {
         return snapshot
     }
 
+    // A reply takes a battery sample of its own. Verify that sample before
+    // publishing a timer, even when the previous check just succeeded.
+    func confirmReply(_ reply: inout Snapshot, client: UUID, switchingLid: Bool) -> SleepCheck? {
+        guard let running = session else { return nil }
+        if !deadlinePassed && reply.battery.low(at: running.threshold) {
+            reply.battery = system.battery()
+            reply.message = reply.battery.protectionIssue
+        }
+        let check = endIfNeeded(running, low: reply.battery.low(at: running.threshold),
+                                allowSleepRequest: !switchingLid)
+        // Only a release needs a new snapshot. Never replace a verified live
+        // reading with another unchecked one.
+        if session == nil { reply = handle(.status, client: client) }
+        return check
+    }
+
+    func connected() {
+        // A new window may be the first to observe a change made outside
+        // Voyager One. Do not serve a reading from before this connection.
+        lastFlagRead = -.infinity
+    }
+
     func disconnected(_ client: UUID) {
         if pending?.client == client { pending = nil }
         if session?.client == client { releaseOrRetry(nil) }
@@ -398,7 +444,12 @@ final class SessionEngine {
     /// A deadline and low charge arriving together produce one release and at most one sleep.
     func check() -> SleepCheck? {
         if retryRelease { releaseOrRetry(nil); return nil }
-        guard let running = session else { return nil }
+        guard let running = session else {
+            // A status poll can arrive while we wait for the display reply.
+            // Even a short-lived external block must cancel the pending sleep.
+            if pending != nil { lastFlagRead = -.infinity }
+            return nil
+        }
         if let interruptionReason { releaseOrRetry(interruptionReason); return nil }
         var low = system.battery().low(at: running.threshold)
         if !low && !deadlinePassed && clock() - lastFlagRead >= 10 {
@@ -407,11 +458,17 @@ final class SessionEngine {
             low = system.battery().low(at: running.threshold)
         }
         if low && !deadlinePassed { low = system.battery().low(at: running.threshold) }
-        // Either battery sample can cross the deadline. Decide the reason
-        // after both checks, before releasing the lease.
+        return endIfNeeded(running, low: low, allowSleepRequest: true)
+    }
+
+    private func endIfNeeded(_ running: Session, low: Bool, allowSleepRequest: Bool) -> SleepCheck? {
+        // The last battery sample can outlast the watch or the timer.
+        if let interruptionReason { releaseOrRetry(interruptionReason); return nil }
         let expired = deadlinePassed
         guard expired || low else { return nil }
-        guard releaseOrRetry(.automatic(expired ? .timer : .battery)), system.lidClosed() == true else { return nil }
+        // An unconfirmed lid policy may release its lease, but cannot request sleep.
+        guard releaseOrRetry(.automatic(expired ? .timer : .battery)),
+              allowSleepRequest, system.lidClosed() == true else { return nil }
         let check = SleepCheck(client: running.client, ticket: UUID(), started: clock(),
                                batteryLevel: expired ? nil : running.threshold)
         pending = check
@@ -427,13 +484,16 @@ final class SessionEngine {
             return
         }
         do {
-            guard try !readFlag(), system.lidClosed() == true else { return }
+            guard try !readFlag() else { return }
         } catch {
             notice?.sleepWarning = "Не удалось повторно проверить режим сна. Переход в сон не запрошен."
             return
         }
         if let level = check.batteryLevel, !system.battery().low(at: level) { return }
-        // Reading pmset can take longer than the display confirmation is valid.
+        // Opening the lid while pmset or the battery query is in flight
+        // cancels the request. An unknown lid state is never permission to sleep.
+        guard system.lidClosed() == true else { return }
+        // The power reads can outlast the display confirmation.
         guard clock() - check.started <= 2 else {
             notice?.sleepWarning = unverified
             return

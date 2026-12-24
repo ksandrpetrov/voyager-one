@@ -1,5 +1,18 @@
 import Foundation
 
+extension LidBehavior {
+    var title: String {
+        self == .allowSleep ? tr("lid.open") : tr("lid.closed")
+    }
+
+    var removeTimerHint: String {
+        switch self {
+        case .allowSleep: return tr("timer.clearOpenHint")
+        case .keepAwake: return tr("timer.clearHint")
+        }
+    }
+}
+
 /// Keep at least one way back to Voyager One when both windows are closed.
 struct AppVisibility: Equatable {
     enum MenuBarDisplay: String, CaseIterable {
@@ -28,6 +41,11 @@ struct AppVisibility: Equatable {
         Self(menuBar: display, showInDock: showInDock || display == .hidden)
     }
 
+    var iconLocation: String {
+        if menuBar == .hidden { return tr("icon.dockOnly") }
+        return showInDock ? tr("icon.both") : tr("icon.menuOnly")
+    }
+
     var dockHint: String {
         if !showInDock { return tr("dock.showHint") }
         if menuBar == .hidden { return tr("dock.moveHint") }
@@ -53,6 +71,16 @@ struct AppVisibility: Equatable {
         }
         return detail
     }
+
+    /// Once the clock is visible, explain how to use the icon. With only one
+    /// icon, explain where it will move, unless a missing clock needs explaining.
+    func settingsHint(for session: SessionPresentation, at now: Date) -> String {
+        if menuBar == .countdown,
+           session.menuCountdown(at: now) != nil || (!showInDock && session.deadline == nil) {
+            return settingMenuBar(.icon).detail
+        }
+        return detail(for: session, at: now)
+    }
 }
 
 /// An action in progress is separate from the last confirmed state of the Mac.
@@ -65,7 +93,9 @@ enum SessionActivity: Equatable {
         case .remove: return tr("activity.remove")
         case .request(.begin(_, _, true)): return tr("activity.transfer")
         case .request(.begin(0, _, false)), .request(.beginOpenLid(0, _)): return tr("activity.untimed")
-        case .request(.changeLidBehavior): return tr("activity.changeMode")
+        case .request(.changeLidBehavior(let target)):
+            return target == .allowSleep ? tr("activity.allowLidSleep")
+                                         : tr("activity.keepAwake")
         case .request(.changeDuration(0)): return tr("activity.clearTimer")
         case .request(.begin(let minutes, _, false)), .request(.beginOpenLid(let minutes, _)),
              .request(.changeDuration(let minutes)):
@@ -124,14 +154,22 @@ struct PresetNavigation {
 struct SessionPresentation {
     enum Scene { case neutral, night, sunrise }
     let state: Snapshot
+    // Identical charge and duration do not make a menu from an earlier session current.
+    var thresholdRevision = 0
+    var preferredThreshold: Int?
 
     // The timer belongs to the service even when the last power read failed.
     var sessionHasError: Bool {
         state.error != nil && (state.mode == .active || state.mode == .otherClient)
     }
 
+    // A lock alone is not a report from the session's owner.
+    var busyWithoutDetails: Bool {
+        state.mode == .otherClient && state.journalBusy == true
+    }
+
     var scene: Scene {
-        if state.mode == .unknown || state.mode == .recovering || sessionHasError { return .neutral }
+        if state.mode == .unknown || state.mode == .recovering || sessionHasError || busyWithoutDetails { return .neutral }
         return state.held ? .sunrise : .night
     }
 
@@ -139,6 +177,7 @@ struct SessionPresentation {
 
     var headline: String {
         if state.mode == .recovering { return tr("status.ending") }
+        if busyWithoutDetails { return tr("status.busy") }
         if sessionHasError { return tr("status.active") }
         if state.lidBehavior == .allowSleep, state.mode == .active || state.mode == .otherClient {
             return tr("status.awake")
@@ -173,6 +212,17 @@ struct SessionPresentation {
     var timerTitle: String? {
         deadline.map { (sessionHasError || state.lidBehavior == .allowSleep ? tr("time.timerUntil") : tr("time.disabledUntil")) +
             $0.formatted(date: .omitted, time: .shortened) }
+    }
+
+    func endLabel(at now: Date) -> String? {
+        guard let deadline, let endLabel else { return nil }
+        return Self.timedText(endLabel, endingAt: deadline, at: now)
+    }
+
+    func timerHeading(at now: Date, compact: Bool) -> String? {
+        guard let deadline, let title = timerTitle else { return nil }
+        guard Self.endsTomorrow(deadline, at: now) else { return title }
+        return Self.tomorrow(compact ? endLabel ?? title : title)
     }
 
     /// The Dock takes a snapshot. Use a confirmed time, never a ticking value
@@ -218,7 +268,7 @@ struct SessionPresentation {
         }
         switch state.mode {
         case .external: return externalStatus
-        case .otherClient: return tr("status.other")
+        case .otherClient: return busyWithoutDetails ? headline : tr("status.other")
         case .active:
             if state.lidBehavior == .allowSleep {
                 return (timerTitle ?? tr("timer.none")) + tr("status.lidOpen")
@@ -301,11 +351,13 @@ struct SessionPresentation {
         var minutes: Int { total / 60 % 60 }
         var seconds: Int { total % 60 }
 
-        var digits: String { String(format: "%02d:%02d:%02d", hours, minutes, seconds) }
-        var compact: String {
-            let time = String(format: "%02d:%02d", minutes, seconds)
-            return hours == 0 ? time : "\(hours):" + time
-        }
+        // A tabular font alone can't prevent a shift from 10 to 9.
+        var minuteDigits: String { String(format: "%02d", minutes) }
+        var secondDigits: String { String(format: "%02d", seconds) }
+        private var minuteSecond: String { minuteDigits + ":" + secondDigits }
+
+        var digits: String { String(format: "%02d:", hours) + minuteSecond }
+        var compact: String { hours == 0 ? minuteSecond : "\(hours):" + minuteSecond }
     }
 
     func timeLeft(at now: Date) -> Countdown? {
@@ -366,7 +418,9 @@ struct SessionPresentation {
     /// Keep a menu open across normal polling, but not when an item would
     /// affect a different session or acquire a different warning.
     struct ThresholdMenu: Hashable {
+        let revision: Int
         let mode: Mode
+        let levels: [Int]
         let firstWarning: Int?
 
         func warning(for level: Int) -> (menu: String, step: String)? {
@@ -385,7 +439,15 @@ struct SessionPresentation {
     }
 
     var thresholdMenu: ThresholdMenu {
-        ThresholdMenu(mode: state.mode, firstWarning: Self.thresholdOptions.first(where: state.battery.low(at:)))
+        // The service accepts whole percentages. Keep the current cutoff visible
+        // between presets without making it a new preset for future sessions.
+        var levels = Self.thresholdOptions
+        if let current = state.threshold ?? preferredThreshold,
+           Voyager.levels.contains(current), !levels.contains(current) {
+            levels.insert(current, at: levels.firstIndex { $0 > current } ?? levels.endIndex)
+        }
+        return ThresholdMenu(revision: thresholdRevision, mode: state.mode, levels: levels,
+                             firstWarning: levels.first(where: state.battery.low(at:)))
     }
 
     func thresholdStepWarning(at level: Int) -> String? {
@@ -496,14 +558,64 @@ struct SessionPresentation {
         tr("timer.repeat") + duration(minutes)
     }
 
-    static func projectedEnd(for minutes: Int, at start: Date) -> String {
-        start.addingTimeInterval(Double(minutes) * 60).formatted(date: .omitted, time: .shortened)
+    // Use local day boundaries. During a clock change, a later instant can
+    // have an earlier time of day without crossing midnight.
+    private static func endsTomorrow(_ end: Date, at now: Date) -> Bool {
+        let calendar = Calendar.autoupdatingCurrent
+        guard end > now, let midnight = calendar.dateInterval(of: .day, for: now)?.end else { return false }
+        return end >= midnight && calendar.isDate(end, inSameDayAs: midnight)
+    }
+
+    private static func tomorrow(_ text: String) -> String { tr("time.tomorrow", text) }
+
+    static func timedText(_ text: String, endingAt end: Date, at now: Date) -> String {
+        endsTomorrow(end, at: now) ? tomorrow(text) : text
+    }
+
+    private static func projectedDeadline(for minutes: Int, at start: Date) -> Date {
+        start.addingTimeInterval(Double(minutes) * 60)
+    }
+
+    // The timed presets are sorted. Name the first one that crosses the local
+    // day boundary once above the group, leaving room for AM/PM in each button.
+    static func presetEndHeading(at now: Date) -> String {
+        let timed = Voyager.presets.dropFirst()
+        guard let first = timed.first(where: { endsTomorrow(projectedDeadline(for: $0, at: now), at: now) }) else {
+            return tr("timer.endTimes")
+        }
+        if first == timed.first { return tr("timer.endsTomorrow") }
+        if first == timed.last { return tr("timer.lastTomorrow", duration(first)) }
+        return tr("timer.fromTomorrow", duration(first))
+    }
+
+    // Crossing a clock change, a range like 1:55–1:10 would be misleading.
+    // The duration and the exact local end are still useful on their own.
+    static func projectedStart(for minutes: Int, at now: Date, in zone: TimeZone = .autoupdatingCurrent) -> String? {
+        let end = projectedDeadline(for: minutes, at: now)
+        guard zone.secondsFromGMT(for: now) == zone.secondsFromGMT(for: end) else { return nil }
+        return now.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: zone))
+    }
+
+    // Keep clocks inside the narrow buttons short. Describe the day in
+    // their previews, spoken feedback and the confirmed session heading.
+    static func projectedEnd(for minutes: Int, at start: Date, includingDay: Bool = false) -> String {
+        let end = projectedDeadline(for: minutes, at: start)
+        let clock = end.formatted(date: .omitted, time: .shortened)
+        return includingDay ? timedText(clock, endingAt: end, at: start) : clock
     }
 
     struct MenuTimer {
         let label: String
         let end: String
         let current: String?
+
+        // The menu shows one comparison per line. Only the proposed end
+        // needs a day suffix, even when both clocks fall after midnight.
+        func showingDay(for minutes: Int, at now: Date) -> Self {
+            let finish = SessionPresentation.projectedDeadline(for: minutes, at: now)
+            let title = SessionPresentation.timedText(end, endingAt: finish, at: now)
+            return Self(label: label, end: title, current: current)
+        }
 
         var detail: String { current.map { $0 + " → " + end } ?? tr("time.untilLower") + end }
         var spokenDetail: String {
@@ -568,15 +680,25 @@ struct SessionPresentation {
         }
     }
 
-    func endChange(for minutes: Int, at now: Date) -> EndChange? {
+    func endChange(for minutes: Int, at now: Date, includingDay: Bool = false) -> EndChange? {
         guard state.mode == .active, !sessionHasError, state.minutes > 0, minutes > 0,
               Voyager.presets.contains(minutes), let deadline, deadline > now else { return nil }
-        let proposed = now.addingTimeInterval(Double(minutes) * 60)
+        let proposed = Self.projectedDeadline(for: minutes, at: now)
         let difference = Int(floor(proposed.timeIntervalSinceReferenceDate / 60)
                              - floor(deadline.timeIntervalSinceReferenceDate / 60))
         guard difference != 0 else { return nil }
-        return EndChange(current: deadline.formatted(date: .omitted, time: .shortened),
-                         proposed: proposed.formatted(date: .omitted, time: .shortened), minutes: difference)
+        let current = deadline.formatted(date: .omitted, time: .shortened)
+        let clock = proposed.formatted(date: .omitted, time: .shortened)
+        // The heading already identifies the running timer's day. In a
+        // comparison only call out a change of day, in either direction.
+        let target: String
+        if includingDay, !Calendar.autoupdatingCurrent.isDate(deadline, inSameDayAs: proposed) {
+            target = Self.endsTomorrow(proposed, at: now)
+                ? Self.tomorrow(clock) : tr("time.today", clock)
+        } else {
+            target = clock
+        }
+        return EndChange(current: current, proposed: target, minutes: difference)
     }
 
     /// The active preset and the restart shortcut act on the same timer.

@@ -2,6 +2,17 @@ import AppKit
 import SwiftUI
 import Combine
 
+extension LidBehavior {
+    var help: String {
+        switch self {
+        case .allowSleep:
+            return tr("lid.openHelp")
+        case .keepAwake:
+            return tr("lid.closedHelp")
+        }
+    }
+}
+
 extension NSAlert {
     // AppKit supports a single key equivalent per button. Keep Return on the
     // safe default and let Escape dismiss just this alert with the same result.
@@ -10,12 +21,23 @@ extension NSAlert {
             event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift])
     }
 
-    func handleEscape(with button: NSButton) -> Any? {
+    // A held menu key can repeat into a newly presented sheet. A decision
+    // needs a fresh press, while arrows and Tab should keep navigating.
+    static func isRepeatedActionKey(_ event: NSEvent) -> Bool {
+        guard event.isARepeat else { return false }
+        switch event.charactersIgnoringModifiers {
+        case "\r", "\u{3}", " ", "\u{1b}": return true
+        default: return false
+        }
+    }
+
+    func monitorActionKeys(escape button: NSButton) -> Any? {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak button] event in
-            guard Self.isPlainEscape(event),
-                  let button, let window = button.window, window.isKeyWindow, event.window === window else {
+            guard let button, let window = button.window, window.isKeyWindow, event.window === window else {
                 return event
             }
+            if Self.isRepeatedActionKey(event) { return nil }
+            guard Self.isPlainEscape(event) else { return event }
             button.performClick(nil)
             return nil
         }
@@ -67,17 +89,14 @@ final class VoyagerModel: ObservableObject {
 
     var lidHint: String {
         if state.mode == .otherClient { return tr("lid.other") }
-        if case .request(.changeLidBehavior) = activity { return tr("lid.wait") }
+        if let activity, case .request(.changeLidBehavior) = activity { return activity.title }
         if managed && !canChangeLidBehavior { return tr("lid.waitHint") }
         if state.mode == .external { return tr("lid.external") }
-        if lidBehavior == .allowSleep {
-            return tr("lid.openHelp")
-        }
-        return tr("lid.closedHelp")
+        return lidBehavior.help
     }
 
     func chooseLidBehavior(_ value: LidBehavior, from context: MenuContext) {
-        guard canChangeLidBehavior, context == menuContext, value != lidBehavior else { return }
+        guard canChangeLidBehavior, context.lidTarget == menuContext.lidTarget, value != lidBehavior else { return }
         if managed {
             perform(.changeLidBehavior(value))
         } else {
@@ -102,8 +121,12 @@ final class VoyagerModel: ObservableObject {
         set { setVisibility(visibility.settingDock(newValue)) }
     }
 
+    // A failed activation policy change presents a sheet. Don't compete with
+    // an open dialog or a pending command that can report its own failure.
+    var canChangeVisibility: Bool { !hasDialog && !working && !terminating }
+
     private func setVisibility(_ next: AppVisibility) {
-        guard next != visibility else { return }
+        guard canChangeVisibility, next != visibility else { return }
         if showInDock != next.showInDock, applyDockVisibility?(next.showInDock) == false {
             alertMessage = AlertMessage(tr("error.dock"),
                                         tr("error.apply"))
@@ -140,13 +163,17 @@ final class VoyagerModel: ObservableObject {
     }
     private var confirmationInvalidated = false
     private lazy var controller = SessionController()
+    private var startPowerSource: (() -> Battery)?
     private var timer: Timer?
     private var deadlineCheck: Timer?
     private var readingRevision: Int?
+    private var refreshAfterRead = false
+    private var sampledPowerDuringRead = false
     private var revision = 0
     // A held edit must not become a fresh start on mouse-up. Keep the same
     // controls through start, edits and polling so keyboard focus survives.
     private(set) var finishedSessions = 0
+    private(set) var controlRevision = 0
     // The power reading can change while the user is still dragging.
     @Published private var batteryAtEditStart: Battery?
     private var preferredThreshold: Int
@@ -242,8 +269,16 @@ final class VoyagerModel: ObservableObject {
     }
 
     #if VOYAGER_PREVIEWS
+    // End the simulated request so a second interaction can use the same window.
+    func completePreviewRequest(_ expected: Command) {
+        precondition(activity == .request(expected) && !hasDialog, "Unexpected session request")
+        activity = nil
+    }
+
     init(preview: Snapshot, working: Bool, installation: Installation = .ready, retryState: RetryState = .idle,
-         activity: SessionActivity? = nil, hasLegacyService: Bool = false) {
+         activity: SessionActivity? = nil, hasLegacyService: Bool = false,
+         startPowerSource: (() -> Battery)? = nil) {
+        self.startPowerSource = startPowerSource
         preferences = nil
         language = L10n.language == .russian ? .russian : .english
         resolvedLanguage = L10n.language
@@ -261,6 +296,7 @@ final class VoyagerModel: ObservableObject {
 
     func start(isVisible: @escaping @MainActor () -> Bool) {
         guard timer == nil else { return }
+        startPowerSource = { MacPower.battery() }
         refresh()
         let poll = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in
@@ -276,10 +312,11 @@ final class VoyagerModel: ObservableObject {
         RunLoop.main.add(poll, forMode: .common)
         settingsObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-        ) { [weak self] _ in Task { @MainActor in self?.refresh() } }
+        ) { [weak self] _ in Task { @MainActor in self?.refreshForInteraction() } }
     }
 
-    func receive(_ snapshot: Snapshot, installation installed: Installation, for command: Command = .status) {
+    func receive(_ snapshot: Snapshot, installation installed: Installation, for command: Command = .status,
+                 completingRetry: Bool = true) {
         let previousIssue = retryIssue
         // A restriction can disappear and be replaced before the user answers.
         // A matching final reading alone doesn't identify the original restriction.
@@ -301,7 +338,8 @@ final class VoyagerModel: ObservableObject {
             // A direct check can fail, but a retry for one problem must not
             // count as a failed retry for a different problem in the reply.
             if retryState == .checking, let issue = retryIssue, previousIssue == nil || previousIssue == issue {
-                retryState = .failed(.now)
+                // A failed poll already in progress when Retry was pressed isn't its result.
+                if completingRetry { retryState = .failed(.now) }
             } else if retryState != .idle, retryIssue == nil || retryIssue != previousIssue {
                 retryState = .idle
             }
@@ -312,9 +350,12 @@ final class VoyagerModel: ObservableObject {
         } else if managed && current.mode == .normal && command != .stop {
             interruption = "Сеанс прерван."
         }
-        // A drag that began on a running session must not become a change to
-        // the next session's preference if the service finishes it mid-gesture.
-        if managed != (current.mode == .active) { batteryAtEditStart = nil }
+        // Retire controls on a change of ownership, even if the next session
+        // has exactly the same timer, battery reading and warning labels.
+        if !state.sameSleepContext(as: current) || installation != installed {
+            controlRevision += 1
+            batteryAtEditStart = nil
+        }
         if managed && current.mode != .active { finishedSessions += 1 }
         // A slow restore can take several polls. Only carry a running timer into
         // recovery, never a duration from an earlier completion or another client.
@@ -346,7 +387,7 @@ final class VoyagerModel: ObservableObject {
         let check = Timer(fire: fire, interval: 0, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 self?.updateDeadlineCheck()
-                self?.refresh()
+                self?.refresh(requireFreshSample: true)
             }
         }
         deadlineCheck = check
@@ -364,8 +405,31 @@ final class VoyagerModel: ObservableObject {
         }.value
     }
 
-    func refresh() {
-        guard readingRevision != revision, !working, !terminating else { return }
+    // Power may have changed while the windows were closed or the Mac was
+    // asleep. Update idle controls before the first frame. Only the session controller
+    // can confirm ownership and the outcome of an active session.
+    func refreshForInteraction() {
+        refreshStartPower()
+        if timer != nil { refresh(requireFreshSample: true) }
+    }
+
+    func refreshStartPower(using read: (() -> Battery)? = nil) {
+        guard state.mode == .normal || state.mode == .external, canChange,
+              let read = read ?? startPowerSource else { return }
+        let battery = read()
+        // Even an unchanged reading can be newer than a pending service reply.
+        if readingRevision == revision { sampledPowerDuringRead = true }
+        if state.battery != battery { state.battery = battery }
+    }
+
+    func refresh(requireFreshSample: Bool = false) {
+        guard !working, !terminating else { return }
+        if readingRevision == revision {
+            // The outstanding reply can predate an opening, wake or timer
+            // expiry. Coalesce these events without queuing routine polls.
+            if requireFreshSample { refreshAfterRead = true }
+            return
+        }
         readStatus()
     }
 
@@ -376,23 +440,43 @@ final class VoyagerModel: ObservableObject {
             defer {
                 if readingRevision == current {
                     readingRevision = nil
-                    if retryState == .checking { retryState = .idle }
+                    if revision != current, retryState == .checking { retryState = .idle }
+                    // A successful reply clears the retry. If the same issue remains,
+                    // start one fresh check, coalescing any wake or window refresh.
+                    if revision == current, refreshAfterRead || retryState == .checking { refresh() }
                 }
             }
-            let snapshot = await controller.request(.status)
+            guard current == revision else { return }
+            // Requests made before the first sample (including launch) are covered by this read.
+            refreshAfterRead = false
+            sampledPowerDuringRead = false
+            let startedForRetry = retryState == .checking
+            var snapshot = await controller.request(.status)
             guard current == revision else { return }
             let owner = Installer.legacyOwner()
-            hasLegacyService = owner == getuid()
+            let legacyService = owner == getuid()
+            if hasLegacyService != legacyService, case .remove = confirmation {
+                confirmationInvalidated = true
+            }
+            hasLegacyService = legacyService
             // Always let a running session stop, even if an older installation
             // changes ownership while it is active.
             let installed: Installation = owner != nil && owner != getuid() && !snapshot.needsStopBeforeQuit
                 ? .otherUser : .ready
+            // Preserve the session result. A local check during a pending
+            // request needs fresh power data, without a second status request.
+            if refreshAfterRead || sampledPowerDuringRead,
+               snapshot.mode == .normal || snapshot.mode == .external, let startPowerSource {
+                snapshot.battery = startPowerSource()
+            }
             lastCheck = Monotonic.now()
-            receive(snapshot, installation: installed)
+            receive(snapshot, installation: installed, completingRetry: startedForRetry)
         }
     }
 
-    var presentation: SessionPresentation { SessionPresentation(state: state) }
+    var presentation: SessionPresentation {
+        SessionPresentation(state: state, thresholdRevision: controlRevision, preferredThreshold: sessionThreshold)
+    }
     var hasDialog: Bool { confirmation != nil || alertMessage != nil }
     var canChange: Bool {
         !working && !terminating && !hasDialog && !awaitingTimerResult && installation == .ready && presentation.canControl
@@ -402,7 +486,8 @@ final class VoyagerModel: ObservableObject {
     var sessionThreshold: Int { managed ? state.threshold ?? preferredThreshold : threshold }
     var startProblem: String? { state.battery.startProblem(at: sessionThreshold).map(L10n.diagnostic) }
     var canStart: Bool {
-        canChange && !presentation.sessionHasError && startProblem == nil &&
+        // Only a live session already has a confirmed cutoff while the slider moves.
+        (managed || batteryAtEditStart == nil) && canChange && !presentation.sessionHasError && startProblem == nil &&
             (state.mode != .external || lidBehavior == .keepAwake)
     }
     var canChooseDuration: Bool { canStart && (state.mode == .normal || managed) }
@@ -421,6 +506,24 @@ final class VoyagerModel: ObservableObject {
             !(minutes == 0 && presentation.selectedMinutes == 0)
     }
 
+    /// The outcome stays visible even if a dialog or a low battery disables Repeat.
+    var completionHeader: (title: String, symbol: String)? {
+        guard notice?.event != nil, let title = presentation.completionTitle,
+              let outcome = presentation.completion else { return nil }
+        if presentation.sleepWarning != nil || state.interruptedSession {
+            return (title, presentation.statusSymbol)
+        }
+        switch outcome {
+        case .battery:
+            return (title, "checkmark.shield")
+        case .timer:
+            guard let minutes = repeatCandidate, minutes > 0, Voyager.presets.contains(minutes) else {
+                return (title, "checkmark.circle")
+            }
+            return (tr("timer.completedDuration", SessionPresentation.duration(minutes)), "checkmark.circle")
+        }
+    }
+
     /// Repeat is a new start with the current protection level. Never infer a
     /// duration from a generic notice, a manual stop or another client's timer.
     var repeatMinutes: Int? {
@@ -434,11 +537,11 @@ final class VoyagerModel: ObservableObject {
         return state.needsStopBeforeQuit ? tr("action.endAndQuit") : tr("menu.quit")
     }
 
-    // A menu can outlive a session, including a stop followed by a new timer
-    // of the same length. Background status reads don't advance the revision.
-    struct MenuContext: Equatable {
+    // A Dock menu can outlive a change of owner or service, even if the
+    // next poll looks identical to the first. Ordinary polls keep it usable.
+    struct SessionContext: Hashable {
         let revision: Int
-        let finishedSessions: Int
+        let controlRevision: Int
         let mode: Mode
         let selectedMinutes: Int?
         let installation: Installation
@@ -446,10 +549,26 @@ final class VoyagerModel: ObservableObject {
         let lid: LidBehavior
     }
 
+    struct MenuContext: Hashable {
+        let session: SessionContext
+        let canChooseDuration: Bool
+
+        // Losing a battery reading can block a start or a timer edit. It
+        // does not change which session Stop ends or an idle lid preference.
+        enum Target: Hashable {
+            case session(SessionContext)
+            case duration(MenuContext)
+        }
+
+        var toggleTarget: Target { session.mode == .active ? .session(session) : .duration(self) }
+        var lidTarget: Target { session.mode == .active ? .duration(self) : .session(session) }
+    }
+
     var menuContext: MenuContext {
-        MenuContext(revision: revision, finishedSessions: finishedSessions, mode: state.mode,
-                    selectedMinutes: presentation.selectedMinutes, installation: installation,
-                    threshold: sessionThreshold, lid: lidBehavior)
+        let session = SessionContext(revision: revision, controlRevision: controlRevision, mode: state.mode,
+                                     selectedMinutes: presentation.selectedMinutes, installation: installation,
+                                     threshold: sessionThreshold, lid: lidBehavior)
+        return MenuContext(session: session, canChooseDuration: canChooseDuration)
     }
 
     /// The status menu is built on demand. Only changes to the commands
@@ -457,6 +576,8 @@ final class VoyagerModel: ObservableObject {
     struct QuickCommands: Equatable {
         let heading: String
         let canStop: Bool
+        // The Session menu keeps its checkmark even when a change is unavailable.
+        let lid: LidBehavior?
         let durationTitle: String?
         let selectedMinutes: Int?
         let externalActions: [SessionPresentation.ExternalAction]
@@ -469,19 +590,40 @@ final class VoyagerModel: ObservableObject {
     }
 
     var quickCommands: QuickCommands {
-        let duration = managed ? tr("action.duration") : tr("action.startSession")
+        let duration = managed ? tr("action.duration") :
+            (lidBehavior == .allowSleep ? tr("action.startOpen") : tr("action.startSession"))
         let external: [SessionPresentation.ExternalAction] = state.mode == .external && canChange
             ? (canStart ? SessionPresentation.ExternalAction.allCases : [.release]) : []
         return QuickCommands(heading: sessionMenuTitle, canStop: managed && canChange,
+                             lid: canChange && !presentation.sessionHasError ? lidBehavior : nil,
                              durationTitle: canChooseDuration ? duration : nil,
                              selectedMinutes: presentation.selectedMinutes, externalActions: external,
                              threshold: canEditThreshold && state.mode != .unknown ? sessionThreshold : nil,
                              protectionWarning: canEditThreshold ? menuProtectionWarning : nil)
     }
 
+    var canChooseLidFromMenu: Bool {
+        canChangeLidBehavior && quickCommands.lid != nil
+    }
+
+    // External power permits starting now, even when unplugging would end that session.
+    var startPowerWarning: String? {
+        guard state.mode == .normal, state.error == nil, canChange,
+              state.battery.onBattery == false, let charge = state.battery.percent,
+              charge <= sessionThreshold else { return nil }
+        return tr("power.acStart", sessionThreshold)
+    }
+
+    // The menu can also contain a nonstandard current level. Only mark
+    // selectable slider steps, including a step equal to the charge.
+    var firstStoppingThreshold: Int? {
+        guard state.mode == .active, canEditThreshold else { return nil }
+        return Self.thresholdOptions.first(where: state.battery.low(at:))
+    }
+
     var menuProtectionWarning: String? {
         if state.mode == .normal, state.battery.low(at: sessionThreshold) { return notice?.block }
-        return protectionWarning
+        return startPowerWarning ?? protectionWarning
     }
 
     // The result adds context to the same set of available commands.
@@ -509,8 +651,9 @@ final class VoyagerModel: ObservableObject {
             if state.battery.low(at: sessionThreshold), let charge = state.battery.percent {
                 return tr("menu.battery", charge, sessionThreshold)
             }
+            if !managed, lidBehavior == .allowSleep { return tr("menu.openLidMode", lidBehavior.title) }
             return managed ? presentation.menuDescription(at: .now) : presentation.headline
-        case .otherClient: return tr("menu.other")
+        case .otherClient: return presentation.busyWithoutDetails ? presentation.headline : tr("menu.other")
         case .external: return presentation.externalStatus
         case .unknown, .recovering: return presentation.headline
         }
@@ -520,11 +663,24 @@ final class VoyagerModel: ObservableObject {
         presentation.actionLabel(for: minutes)
     }
 
-    /// Share the same time labels between the window and the popover. While
-    /// waiting for the service, keep only the current and requested timers.
+    /// A lid or cutoff edit leaves the timer intact. Keep its labels in place
+    /// without enabling commands, pointer previews or menu shortcuts.
+    var showsTimerChoices: Bool {
+        if canChooseDuration { return true }
+        guard managed, installation == .ready, !terminating, !hasDialog, !awaitingTimerResult,
+              !presentation.sessionHasError, startProblem == nil else { return false }
+        switch activity {
+        case .request(.changeLidBehavior): return true
+        case .request(.threshold(let level, _)): return !state.battery.low(at: level)
+        default: return false
+        }
+    }
+
+    /// During a timer change show only the confirmed and requested times.
     func presetEnd(for minutes: Int, at now: Date) -> String? {
         guard installation == .ready, !awaitingTimerResult,
-              minutes == presentation.selectedMinutes || minutes == pendingPreset?.minutes || canChoose(minutes) else {
+              minutes == presentation.selectedMinutes || minutes == pendingPreset?.minutes ||
+                (showsTimerChoices && Voyager.presets.contains(minutes)) else {
             return nil
         }
         return presentation.presetEnd(for: minutes, at: now)
@@ -538,6 +694,28 @@ final class VoyagerModel: ObservableObject {
             return .init(label: SessionPresentation.repeatLabel(minutes), end: timer.end, current: nil)
         }
         return timer
+    }
+
+    var untimedDescription: String {
+        if lidBehavior == .allowSleep { return tr("lid.untimedOpen") }
+        return tr("lid.untimedClosed")
+    }
+
+    /// The switch and the infinity button start the same untimed session.
+    var untimedStartHint: String {
+        return lidBehavior == .allowSleep ? tr("switch.startOpen")
+                                         : tr("switch.startClosed")
+    }
+
+    /// Keep the infinity button in place while a timer edit awaits confirmation.
+    /// A stop or an expired timer has no countdown to remove.
+    var showsRemoveTimerLabel: Bool {
+        presentation.deadline != nil && !awaitingTimerResult && (showsTimerChoices || pendingPreset != nil)
+    }
+
+    /// The heading also has to fit a restart, repeat or pending timer request.
+    var showsEndTimeLabel: Bool {
+        installation == .ready && showsTimerChoices && (presentation.selectedMinutes ?? 0) == 0 && repeatMinutes == nil
     }
 
     /// An event describes the last session. A block explains why a new one can't start.
@@ -575,7 +753,8 @@ final class VoyagerModel: ObservableObject {
     }
 
     func toggle(from context: MenuContext? = nil) {
-        guard canToggle, context == nil || context == menuContext else { return }
+        guard canToggle else { return }
+        if let context, context.toggleTarget != menuContext.toggleTarget { return }
         switch state.mode {
         case .normal: choose(0)
         case .active: stop()
@@ -610,12 +789,30 @@ final class VoyagerModel: ObservableObject {
         let command: Command = lidBehavior == .allowSleep
             ? .beginOpenLid(minutes: minutes, threshold: sessionThreshold)
             : .begin(minutes: minutes, threshold: sessionThreshold, takeOver: false)
+        guard validateStartPower(for: command) else { return }
         perform(command)
     }
 
     func takeOver() {
         guard canStart, state.mode == .external else { return }
+        let command = Command.begin(minutes: 0, threshold: threshold, takeOver: true)
+        guard validateStartPower(for: command) else { return }
         confirmation = .transfer(threshold: threshold)
+    }
+
+    // Power may change while a menu is open or a button is held. Check before
+    // starting a session or offering a takeover. Releasing a restriction is always independent.
+    private func validateStartPower(for command: Command) -> Bool {
+        guard let reason = currentStartProblem(at: sessionThreshold) else { return true }
+        alertMessage = AlertMessage(for: command, detail: reason)
+        return false
+    }
+
+    // A user can reconnect power while the confirmation sheet is open.
+    // Recheck the cutoff they accepted, even if the last poll blocked starting.
+    private func currentStartProblem(at level: Int) -> String? {
+        refreshStartPower()
+        return state.battery.startProblem(at: level)
     }
 
     static let thresholdOptions = SessionPresentation.thresholdOptions
@@ -640,6 +837,22 @@ final class VoyagerModel: ObservableObject {
 
     var pendingPreset: SessionPresentation.PendingPreset? {
         terminating ? nil : presentation.pendingPreset(for: sessionActivity)
+    }
+
+    enum SessionStatusRow { case toggle, lid }
+
+    /// Show each message once. An unverified lid setting gives way to the status
+    /// line in the panel, even when the user can still stop the current session.
+    func sessionStatusRow(compact: Bool) -> SessionStatusRow? {
+        if terminating || awaitingTimerResult || presentation.sessionHasError {
+            if compact { return .lid }
+            return canToggle ? nil : .toggle
+        }
+        if let activity = sessionActivity, pendingPreset == nil {
+            return compact && activity != .request(.stop) ? .lid : .toggle
+        }
+        if compact { return presentation.readingSleepMode ? .lid : nil }
+        return notice?.block == nil ? nil : .toggle
     }
 
     /// Only the last confirmed cutoff applies while a slider edit or request is pending.
@@ -680,6 +893,9 @@ final class VoyagerModel: ObservableObject {
             return ProtectionHint(tr("threshold.wait"), false)
         }
         if !showsThreshold {
+            if presentation.busyWithoutDetails {
+                return ProtectionHint(tr("threshold.busy"), false)
+            }
             return ProtectionHint(installation == .otherUser ? tr("threshold.owner") :
                 tr("threshold.checkOther"), false)
         }
@@ -718,6 +934,9 @@ final class VoyagerModel: ObservableObject {
                     return ProtectionHint(context + block, true)
                 }
                 return ProtectionHint(block, true, event: event)
+            }
+            if let startPowerWarning {
+                return ProtectionHint(startPowerWarning + ".", true, event: event)
             }
             // Settings may be the only open window when a session ends mid-drag.
             if let event, installation == .ready {
@@ -771,6 +990,44 @@ final class VoyagerModel: ObservableObject {
         return presentation.menuDescription
     }
 
+    private static var busyServiceHint: String {
+        tr("service.busyHint")
+    }
+
+    // Keep sleep and battery warnings independent while a session is active.
+    enum ServiceNoteKind { case ready, session, information, progress, warning }
+
+    var settingsServiceNote: (text: String, kind: ServiceNoteKind) {
+        if terminating || sessionActivity != nil || (managed && awaitingTimerResult) {
+            return (serviceDetail, .progress)
+        }
+        if let link = recoveryLink {
+            return (link.message, state.mode == .recovering ? .progress : .warning)
+        }
+        if installation == .ready, let warning = presentation.sleepWarning {
+            return (warning, .warning)
+        }
+        if state.interruptedSession ||
+            (managed && state.battery.incomplete && state.error != nil) {
+            return (serviceDetail, .warning)
+        }
+        if installation == .ready, managed, state.error == nil {
+            let effect = lidBehavior == .allowSleep ? tr("service.lidOpen") : lidBehavior.help
+            return (effect, .session)
+        }
+        if installation == .ready, state.mode == .normal, state.error == nil, interruptedSessionNotice == nil {
+            return (serviceDetail, .ready)
+        }
+        return (serviceDetail, .information)
+    }
+
+    private static var finishBeforeRemoval: String { tr("service.endFirst") }
+
+    var removalHelp: String {
+        if managed { return Self.finishBeforeRemoval }
+        return canConfigure ? Confirmation.remove(mode: state.mode).detail : serviceDetail
+    }
+
     var serviceDetail: String {
         if terminating { return tr("activity.quitting") }
         if let sessionActivity { return pendingPreset?.title ?? sessionActivity.title }
@@ -781,7 +1038,8 @@ final class VoyagerModel: ObservableObject {
         case .active:
             // The battery section already explains which reading is unavailable.
             if state.battery.incomplete, let error = state.displayError { return error }
-            return hasLegacyService ? tr("service.endFirst") : installation.detail
+            if hasLegacyService { return Self.finishBeforeRemoval }
+            return lidBehavior == .allowSleep ? tr("service.lidOpen") : lidBehavior.help
         case .normal:
             let cause = presentation.completion == nil ? state.displayMessage : nil
             return presentation.sleepWarning ?? cause ?? interruptedSessionNotice ?? installation.detail
@@ -789,7 +1047,9 @@ final class VoyagerModel: ObservableObject {
             let status = presentation.externalStatus + ". "
             return status + (hasLegacyService ? tr("service.removeExternal") : tr("external.quit"))
         case .unknown: return tr("activity.check")
-        case .otherClient: return tr("service.other")
+        case .otherClient:
+            if presentation.busyWithoutDetails { return Self.busyServiceHint }
+            return tr("service.other")
         case .recovering: return tr("service.wait")
         }
     }
@@ -803,30 +1063,63 @@ final class VoyagerModel: ObservableObject {
             state.mode != .otherClient && state.mode != .recovering
     }
 
-    // Only offer to change the preference when low charge blocks an otherwise
-    // available start. A live session and an in-progress slider edit own their cutoff.
-    var startThresholdReduction: SessionPresentation.ThresholdReduction? {
-        guard state.mode == .normal, state.error == nil, canChange, batteryAtEditStart == nil,
+    // A saved preference may unblock a start or a handoff, never change a live session.
+    private var availableReduction: SessionPresentation.ThresholdReduction? {
+        guard state.error == nil, canChange, batteryAtEditStart == nil,
               notice?.block != nil else { return nil }
         return presentation.thresholdReduction(from: sessionThreshold)
     }
 
+    var startThresholdReduction: SessionPresentation.ThresholdReduction? {
+        state.mode == .normal ? availableReduction : nil
+    }
+
+    var transferThresholdReduction: SessionPresentation.ThresholdReduction? {
+        state.mode == .external && lidBehavior == .keepAwake ? availableReduction : nil
+    }
+
+    func applyTransferReduction(_ shown: SessionPresentation.ThresholdReduction,
+                                from menu: SessionPresentation.ThresholdMenu) {
+        guard shown == transferThresholdReduction else { return }
+        refreshStartPower()
+        guard shown == transferThresholdReduction else { return }
+        chooseThreshold(shown.proposed, from: menu)
+    }
+
     func applyThresholdReduction(_ shown: SessionPresentation.ThresholdReduction) {
-        // A refresh between mouse-down and release may have changed either value.
+        // Never save a different cutoff or a needless reduction between polls.
+        guard shown == startThresholdReduction else { return }
+        refreshStartPower()
         guard shown == startThresholdReduction else { return }
         chooseThreshold(shown.proposed)
     }
 
     func chooseThreshold(_ value: Int, from menu: SessionPresentation.ThresholdMenu? = nil) {
-        guard canEditThreshold, Self.thresholdOptions.contains(value), value != threshold else { return }
+        guard canEditThreshold, batteryAtEditStart == nil, Self.thresholdOptions.contains(value),
+              value != threshold else { return }
         if let menu, menu != presentation.thresholdMenu { return }
         threshold = value
         commitThreshold(preventImmediateStop: menu != nil && !state.battery.low(at: value))
     }
 
-    func editThreshold(_ editing: Bool) {
+    // A native slider can still send changes after a new owner takes over.
+    // Only the gesture that started in this context can preview a cutoff.
+    func previewThreshold(_ value: Int) {
+        guard batteryAtEditStart != nil, canEditThreshold else { return }
+        threshold = value
+    }
+
+    // Closing Settings or replacing its view can end tracking without mouse-up.
+    func cancelThresholdEdit() {
+        guard batteryAtEditStart != nil else { return }
+        controlRevision += 1
+        batteryAtEditStart = nil
+        threshold = state.threshold ?? preferredThreshold
+    }
+
+    func editThreshold(_ editing: Bool, displayedBattery: Battery? = nil) {
         if editing {
-            batteryAtEditStart = canEditThreshold ? state.battery : nil
+            batteryAtEditStart = canEditThreshold ? (displayedBattery ?? state.battery) : nil
             return
         }
         // AppKit can deliver one last slider value after the session changed.
@@ -866,9 +1159,12 @@ final class VoyagerModel: ObservableObject {
         preferences?.set(value, forKey: Self.thresholdKey)
     }
 
+    var sessionAllowsServiceChanges: Bool {
+        !state.needsStopBeforeQuit && state.mode != .otherClient && (state.mode != .unknown || state.error != nil)
+    }
+
     var canConfigure: Bool {
-        !working && !terminating && !hasDialog && installation != .otherUser && !state.needsStopBeforeQuit &&
-            state.mode != .otherClient && (state.mode != .unknown || state.error != nil)
+        !working && !terminating && !hasDialog && installation != .otherUser && sessionAllowsServiceChanges
     }
 
     func requestRemoval() {
@@ -881,6 +1177,8 @@ final class VoyagerModel: ObservableObject {
     private func changedConfirmation() {
         if installation == .otherUser {
             alertMessage = AlertMessage(installation.label, serviceDetail)
+        } else if presentation.busyWithoutDetails {
+            alertMessage = AlertMessage(presentation.headline, Self.busyServiceHint)
         } else if state.mode == .otherClient {
             alertMessage = AlertMessage(tr("error.otherSession"), tr("error.endOther"))
         } else if state.mode == .recovering {
@@ -905,7 +1203,7 @@ final class VoyagerModel: ObservableObject {
             guard installation == .ready, !confirmationInvalidated else { changedConfirmation(); return }
             if case .transfer(let level) = action {
                 guard lidBehavior == .keepAwake else { changedConfirmation(); return }
-                if let problem = state.battery.startProblem(at: level) {
+                if let problem = currentStartProblem(at: level) {
                     alertMessage = AlertMessage(tr("error.cannotTransfer"), problem)
                     return
                 }
@@ -963,6 +1261,8 @@ final class VoyagerModel: ObservableObject {
                 return AlertMessage(tr("error.alreadyAllowed"), tr("error.canSleep"))
             }
             if local.mode == .otherClient {
+                let current = SessionPresentation(state: local)
+                if current.busyWithoutDetails { return AlertMessage(current.headline, Self.busyServiceHint) }
                 return AlertMessage(tr("status.runningElsewhere"), tr("error.openOther"))
             }
             if current == .ready, local.mode == .external {
@@ -1001,7 +1301,9 @@ final class VoyagerModel: ObservableObject {
             // confirmed that our session ended and sleep is allowed.
             if terminating, previousMinutes != nil, snapshot.mode == .normal { return nil }
             var detail = L10n.diagnostic(problem)
-            if case .threshold = command, snapshot.mode == .normal {
+            if case .threshold = command, snapshot.mode == .external {
+                detail = presentation.externalStatus + ".\n\n" + retainedThresholdDetail
+            } else if case .threshold = command, snapshot.mode == .normal {
                 if let reason = snapshot.message, Snapshot.AutomaticStop(rawValue: reason) != nil {
                     detail = L10n.diagnostic(reason)
                 }
@@ -1096,9 +1398,9 @@ final class VoyagerModel: ObservableObject {
                 let quit = alert.addButton(withTitle: tr("action.quitAnyway"))
                 quit.hasDestructiveAction = true
             }
-            let escape = alert.handleEscape(with: stay)
+            let keyMonitor = alert.monitorActionKeys(escape: stay)
             let confirmed = alert.runModal() == .alertSecondButtonReturn
-            if let escape { NSEvent.removeMonitor(escape) }
+            if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
             if confirmed { controller.close() }
             terminating = confirmed
             NSApp.reply(toApplicationShouldTerminate: confirmed)

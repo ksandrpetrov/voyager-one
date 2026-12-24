@@ -140,9 +140,13 @@ enum SessionRecord {
     }
 
     static func annotate(_ state: inout Snapshot, at url: URL = SessionRecord.url) {
-        // An open-lid session owns the lock without setting SleepDisabled.
+        // An open-lid session or the installer can hold the lock without
+        // disabling system sleep. Don't carry our old result into that state.
         if state.mode == .normal, status(at: url) == .running {
             state.mode = .otherClient
+            state.journalBusy = true
+            state.message = nil
+            state.sleepWarning = nil
             return
         }
         guard state.mode == .external else { return }

@@ -20,6 +20,19 @@ final class PresentationTests: XCTestCase {
         }
     }
 
+    func testIconLocationDescribesWhereToFindVoyagerAfterEachChange() {
+        for display in [AppVisibility.MenuBarDisplay.icon, .countdown] {
+            let both = AppVisibility(menuBar: display)
+            XCTAssertEqual(both.iconLocation, "В строке меню и Dock")
+            let menu = both.settingDock(false)
+            XCTAssertEqual(menu.iconLocation, "Только в строке меню")
+            let dock = menu.settingMenuBar(.hidden)
+            XCTAssertEqual(dock.iconLocation, "Только в Dock")
+            XCTAssertEqual(dock.settingDock(false).iconLocation, menu.iconLocation)
+            XCTAssertEqual(dock.settingMenuBar(display).iconLocation, both.iconLocation)
+        }
+    }
+
     func testDockHintDescribesTheResultOfChangingVisibility() {
         let both = AppVisibility(menuBar: .countdown)
         XCTAssertEqual(both.dockHint, "Значок останется только в строке меню.")
@@ -35,6 +48,34 @@ final class PresentationTests: XCTestCase {
         XCTAssertTrue(clock.detail.contains("таймер"))
         XCTAssertEqual(clock.settingDock(false).detail, clock.detail)
         XCTAssertNotEqual(clock.settingDock(false).detail, AppVisibility(showInDock: false).detail)
+    }
+
+    func testIconHelpKeepsTheLastIconReachableBeforeAndDuringCountdown() {
+        let both = AppVisibility(menuBar: .countdown)
+        let menu = both.settingDock(false)
+        let idle = SessionPresentation(state: Snapshot(mode: .normal))
+        let manual = SessionPresentation(state: Snapshot(mode: .active))
+        let timer = SessionPresentation(state: Snapshot(mode: .active, minutes: 15, endsAt: time.addingTimeInterval(60)))
+        for session in [idle, manual, timer] {
+            XCTAssertEqual(menu.settingsHint(for: session, at: time), "Если скрыть значок, он появится в Dock.")
+            let dock = menu.settingMenuBar(.hidden)
+            XCTAssertEqual(dock.settingsHint(for: session, at: time), dock.detail)
+        }
+        XCTAssertEqual(both.settingsHint(for: idle, at: time), both.detail)
+        XCTAssertEqual(both.settingsHint(for: timer, at: time), AppVisibility().detail)
+    }
+
+    func testMissingCountdownTakesPriorityOverIconHelp() {
+        for mode in [Mode.active, .otherClient] {
+            let state = Snapshot(mode: mode, minutes: 15, endsAt: time.addingTimeInterval(60), error: "Нет данных.")
+            let session = SessionPresentation(state: state)
+            for dock in [false, true] {
+                let visibility = AppVisibility(menuBar: .countdown, showInDock: dock)
+                let hint = visibility.settingsHint(for: session, at: time)
+                XCTAssertEqual(hint, visibility.detail(for: session, at: time))
+                XCTAssertNotEqual(hint, visibility.detail)
+            }
+        }
     }
 
     func testDockDurationUsesTheConfirmedEndOnlyWhileOurTimerIsRunning() {
@@ -169,6 +210,35 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(menu().label(for: 30), "30% — передача недоступна")
     }
 
+    func testThresholdMenuIncludesOnlyTheCurrentCutoffBetweenPresets() {
+        let battery = Battery(onBattery: true, percent: 22)
+        var view = SessionPresentation(state: Snapshot(mode: .normal, battery: battery), preferredThreshold: 23)
+        let saved = view.thresholdMenu
+        XCTAssertEqual(saved.levels, [10, 15, 20, 23, 25, 30, 35, 40, 45, 50])
+        XCTAssertEqual(saved.firstWarning, 23)
+        XCTAssertNil(saved.warning(for: 20))
+        view.preferredThreshold = 24
+        XCTAssertNotEqual(saved, view.thresholdMenu)
+        let active = Snapshot(mode: .active, threshold: 21, battery: battery)
+        let live = SessionPresentation(state: active, preferredThreshold: 23).thresholdMenu
+        XCTAssertEqual(live.levels, [10, 15, 20, 21, 25, 30, 35, 40, 45, 50])
+        XCTAssertEqual(live.firstWarning, 25)
+        for level in [9, 20, 50, 51] {
+            view.preferredThreshold = level
+            XCTAssertEqual(view.thresholdMenu.levels, SessionPresentation.thresholdOptions)
+        }
+    }
+
+    func testThresholdMenuCannotBeReusedAcrossIdenticalSessions() {
+        let state = Snapshot(mode: .active, minutes: 15, endsAt: time, threshold: 20,
+                             battery: Battery(onBattery: true, percent: 23))
+        let old = SessionPresentation(state: state, thresholdRevision: 1).thresholdMenu
+        let current = SessionPresentation(state: state, thresholdRevision: 2).thresholdMenu
+        XCTAssertEqual(old.label(for: 25), current.label(for: 25))
+        XCTAssertNotEqual(old, current)
+        XCTAssertEqual(current, SessionPresentation(state: state, thresholdRevision: 2).thresholdMenu)
+    }
+
     func testThresholdMenuMatchesProtectionAtEverySelectableLevel() {
         for charge in 0...100 {
             for source: Bool? in [true, false, nil] {
@@ -251,6 +321,17 @@ final class PresentationTests: XCTestCase {
             XCTAssertFalse(activity.title.contains("до "))
             XCTAssertFalse(activity.title.contains("Сон отключён"))
         }
+    }
+
+    func testLidProgressNamesTheRequestedActionWhileTheTimerStaysConfirmed() {
+        let session = SessionPresentation(state: Snapshot(mode: .active, minutes: 15, endsAt: time.addingTimeInterval(201)))
+        let allow = SessionActivity.request(.changeLidBehavior(.allowSleep))
+        let prevent = SessionActivity.request(.changeLidBehavior(.keepAwake))
+        XCTAssertEqual(allow.title, "Разрешаем сон при закрытии крышки…")
+        XCTAssertEqual(prevent.title, "Отключаем сон при закрытии крышки…")
+        XCTAssertNil(session.pendingPreset(for: allow))
+        XCTAssertNil(session.pendingPreset(for: prevent))
+        XCTAssertEqual(session.selectedMinutes, 15)
     }
 
     func testPendingChoiceNeverReplacesTheConfirmedTimer() throws {
@@ -600,6 +681,82 @@ final class PresentationTests: XCTestCase {
         }
     }
 
+    func testPresetHeadingFollowsTheFirstTimerEndingOnTheNextLocalDay() {
+        let midnight = Calendar.current.startOfDay(for: time)
+        func heading(_ secondsBeforeMidnight: Int) -> String {
+            SessionPresentation.presetEndHeading(at: midnight.addingTimeInterval(-Double(secondsBeforeMidnight)))
+        }
+        XCTAssertEqual(heading(240 * 60 + 1), "Время окончания")
+        XCTAssertEqual(heading(240 * 60), "4 ч — до завтра")
+        XCTAssertEqual(heading(120 * 60), "От 2 ч — до завтра")
+        XCTAssertEqual(heading(60 * 60), "От 1 ч — до завтра")
+        XCTAssertEqual(heading(30 * 60), "От 30 мин — до завтра")
+        XCTAssertEqual(heading(15 * 60 + 1), "От 30 мин — до завтра")
+        XCTAssertEqual(heading(15 * 60), "Окончание завтра")
+        XCTAssertEqual(heading(1), "Окончание завтра")
+        XCTAssertEqual(heading(0), "Время окончания")
+    }
+
+    func testPreviewOmitsTheStartWhenClocksChangeDuringTheTimer() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        var date = time
+        for _ in 0..<2 {
+            let change = try XCTUnwrap(zone.nextDaylightSavingTimeTransition(after: date))
+            let start = change.addingTimeInterval(-30 * 60)
+            XCTAssertNotNil(SessionPresentation.projectedStart(for: 15, at: start, in: zone))
+            XCTAssertNil(SessionPresentation.projectedStart(for: 30, at: start, in: zone))
+            XCTAssertNil(SessionPresentation.projectedStart(for: 60, at: start, in: zone))
+            date = change.addingTimeInterval(1)
+        }
+        let beforeMidnight = Calendar.current.startOfDay(for: time).addingTimeInterval(-1200)
+        XCTAssertEqual(SessionPresentation.projectedStart(for: 30, at: beforeMidnight),
+                       beforeMidnight.formatted(date: .omitted, time: .shortened))
+    }
+
+    func testMidnightUpdatesTheHeadingWithoutChangingTheTimerOrPresetClock() throws {
+        let calendar = Calendar.current
+        let midnight = calendar.startOfDay(for: time)
+        let start = midnight.addingTimeInterval(-15 * 60)
+        let end = midnight.addingTimeInterval(15 * 60)
+        let clock = end.formatted(date: .omitted, time: .shortened)
+        let session = SessionPresentation(state: Snapshot(mode: .active, minutes: 30, endsAt: end))
+        XCTAssertEqual(session.presetEnd(for: 30, at: start), clock)
+        XCTAssertEqual(SessionPresentation.projectedEnd(for: 30, at: start, includingDay: true), clock + " завтра")
+        XCTAssertEqual(session.endLabel(at: start), "До " + clock + " завтра")
+        for compact in [true, false] {
+            let before = try XCTUnwrap(session.timerHeading(at: midnight.addingTimeInterval(-1), compact: compact))
+            XCTAssertTrue(before.hasSuffix(clock + " завтра"))
+            XCTAssertEqual(session.timerHeading(at: midnight, compact: compact), session.timerTitle)
+        }
+        XCTAssertEqual(session.timeLeft(at: midnight)?.total, 900)
+        XCTAssertEqual(session.deadline, end)
+        XCTAssertNil(SessionPresentation(state: Snapshot(mode: .normal)).timerHeading(at: start, compact: false))
+    }
+
+    func testTimerComparisonNamesOnlyTheDayThatChanges() throws {
+        let midnight = Calendar.current.startOfDay(for: time)
+        let now = midnight.addingTimeInterval(-20 * 60)
+        let today = now.addingTimeInterval(10 * 60)
+        let tomorrow = midnight.addingTimeInterval(10 * 60)
+        let early = SessionPresentation(state: Snapshot(mode: .active, minutes: 30, endsAt: today))
+        let late = SessionPresentation(state: Snapshot(mode: .active, minutes: 30, endsAt: tomorrow))
+        let later = try XCTUnwrap(early.endChange(for: 30, at: now, includingDay: true))
+        let earlier = try XCTUnwrap(late.endChange(for: 15, at: now, includingDay: true))
+        XCTAssertEqual(later.proposed, tomorrow.formatted(date: .omitted, time: .shortened) + " завтра")
+        XCTAssertEqual(later.minutes, 20)
+        XCTAssertTrue(earlier.proposed.hasSuffix(" сегодня"))
+        XCTAssertEqual(earlier.minutes, -15)
+        XCTAssertEqual(late.endChange(for: 60, at: now, includingDay: true)?.proposed,
+                       SessionPresentation.projectedEnd(for: 60, at: now))
+        let item = try XCTUnwrap(early.menuTimer(for: 30, at: now))
+        let displayed = item.showingDay(for: 30, at: now)
+        XCTAssertEqual(displayed.current, today.formatted(date: .omitted, time: .shortened))
+        XCTAssertEqual(displayed.end, later.proposed)
+        XCTAssertTrue(displayed.spokenDetail.hasSuffix(later.proposed))
+        let exact = SessionPresentation.projectedEnd(for: 15, at: midnight.addingTimeInterval(-900), includingDay: true)
+        XCTAssertEqual(exact, midnight.formatted(date: .omitted, time: .shortened) + " завтра")
+    }
+
     func testSessionMenuShowsLocalTimesForAllTimedChoices() throws {
         let start = try XCTUnwrap(Calendar.current.date(bySettingHour: 23, minute: 56, second: 50, of: time))
         let session = SessionPresentation(state: Snapshot(mode: .normal))
@@ -758,6 +915,20 @@ final class PresentationTests: XCTestCase {
         XCTAssertNil(session.nextTick(after: end))
         XCTAssertNil(session.nextTick(after: end.addingTimeInterval(10)))
         XCTAssertNil(SessionPresentation(state: Snapshot(mode: .active)).nextTick(after: time))
+    }
+
+    func testCountdownKeepsTwoDigitsThroughTheLastSecond() throws {
+        let session = SessionPresentation(state: Snapshot(mode: .active, minutes: 120, endsAt: time))
+        for (left, minutes, seconds) in [(3600, "00", "00"), (600, "10", "00"), (599, "09", "59"),
+                                         (60, "01", "00"), (59, "00", "59"), (10, "00", "10"),
+                                         (9, "00", "09"), (1, "00", "01")] {
+            let now = time.addingTimeInterval(-Double(left))
+            let clock = try XCTUnwrap(session.timeLeft(at: now))
+            XCTAssertEqual(clock.minuteDigits, minutes)
+            XCTAssertEqual(clock.secondDigits, seconds)
+            XCTAssertTrue(clock.compact.hasSuffix(minutes + ":" + seconds))
+        }
+        XCTAssertNil(session.timeLeft(at: time))
     }
 
     func testPanoramaUnitsAndStatusItemRoundTogetherAcrossBoundaries() throws {
