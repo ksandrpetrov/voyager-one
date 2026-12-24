@@ -1,0 +1,746 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		00000000000000000000005B = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "PowerSessionTests.swift";
+			sourceTree = "<group>";
+		};
+		00000000000000000000005C = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000005B;
+		};
+		00000000000000000000005D = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "PowerAuthorization.swift";
+			sourceTree = "<group>";
+		};
+		00000000000000000000005E = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000005D;
+		};
+		00000000000000000000005F = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000005D;
+		};
+		000000000000000000000058 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000055;
+		};
+		000000000000000000000057 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000054;
+		};
+		000000000000000000000056 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000054;
+		};
+		000000000000000000000055 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "PresentationTests.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000054 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Presentation.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000053 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.script.sh;
+			path = "build.sh";
+			sourceTree = "<group>";
+		};
+		000000000000000000000050 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "ServiceHost.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000051 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000050;
+		};
+		000000000000000000000052 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000050;
+		};
+		000000000000000000000007 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Model.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000008 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "SessionEngine.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000009 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Power.swift";
+			sourceTree = "<group>";
+		};
+		00000000000000000000000A = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Interfaces.swift";
+			sourceTree = "<group>";
+		};
+		00000000000000000000000B = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "ServiceSetup.swift";
+			sourceTree = "<group>";
+		};
+		00000000000000000000000C = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000007,
+				000000000000000000000008,
+				000000000000000000000009,
+				00000000000000000000000A,
+				00000000000000000000000B,
+				000000000000000000000050,
+				000000000000000000000054,
+				00000000000000000000005D,
+			);
+			name = "Shared";
+			path = "Sources/Shared";
+			sourceTree = "<group>";
+		};
+		00000000000000000000000D = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "VoyagerOneApp.swift";
+			sourceTree = "<group>";
+		};
+		00000000000000000000000E = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "VoyagerModel.swift";
+			sourceTree = "<group>";
+		};
+		00000000000000000000000F = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Views.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000059 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "SessionControls.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000010 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "SessionController.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000011 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Installer.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000012 = {
+			isa = PBXGroup;
+			children = (
+				00000000000000000000000D,
+				00000000000000000000000E,
+				00000000000000000000000F,
+				000000000000000000000059,
+				000000000000000000000010,
+				000000000000000000000011,
+			);
+			name = "App";
+			path = "Sources/App";
+			sourceTree = "<group>";
+		};
+		000000000000000000000013 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "ServiceMain.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000014 = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000013,
+			);
+			name = "Service";
+			path = "Sources/Service";
+			sourceTree = "<group>";
+		};
+		000000000000000000000015 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "SessionTests.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000016 = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000015,
+				000000000000000000000055,
+				00000000000000000000005B,
+			);
+			name = "Tests";
+			path = "Tests";
+			sourceTree = "<group>";
+		};
+		000000000000000000000017 = {
+			isa = PBXFileReference;
+			lastKnownFileType = image.icns;
+			path = "VoyagerOne.icns";
+			sourceTree = "<group>";
+		};
+		000000000000000000000018 = {
+			isa = PBXFileReference;
+			lastKnownFileType = image.png;
+			path = "Night.png";
+			sourceTree = "<group>";
+		};
+		000000000000000000000019 = {
+			isa = PBXFileReference;
+			lastKnownFileType = image.png;
+			path = "Sunrise.png";
+			sourceTree = "<group>";
+		};
+		00000000000000000000001A = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = "Info.plist";
+			sourceTree = "<group>";
+		};
+		00000000000000000000001B = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000017,
+				000000000000000000000018,
+				000000000000000000000019,
+				00000000000000000000001A,
+			);
+			name = "Resources";
+			path = "Resources";
+			sourceTree = "<group>";
+		};
+		00000000000000000000001C = {
+			isa = PBXFileReference;
+			lastKnownFileType = wrapper.application;
+			path = "Voyager One.app";
+			sourceTree = "BUILT_PRODUCTS_DIR";
+			includeInIndex = 0;
+		};
+		00000000000000000000001D = {
+			isa = PBXFileReference;
+			lastKnownFileType = compiled.mach-o.executable;
+			path = "VoyagerOneService";
+			sourceTree = "BUILT_PRODUCTS_DIR";
+			includeInIndex = 0;
+		};
+		00000000000000000000001E = {
+			isa = PBXFileReference;
+			lastKnownFileType = wrapper.cfbundle;
+			path = "VoyagerOneTests.xctest";
+			sourceTree = "BUILT_PRODUCTS_DIR";
+			includeInIndex = 0;
+		};
+		000000000000000000000003 = {
+			isa = PBXGroup;
+			children = (
+				00000000000000000000001C,
+				00000000000000000000001D,
+				00000000000000000000001E,
+			);
+			name = "Products";
+			sourceTree = "<group>";
+		};
+		00000000000000000000001F = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = "Artwork.swift";
+			sourceTree = "<group>";
+		};
+		000000000000000000000020 = {
+			isa = PBXGroup;
+			children = (
+				00000000000000000000001F,
+				000000000000000000000053,
+			);
+			name = "Tools";
+			path = "Tools";
+			sourceTree = "<group>";
+		};
+		000000000000000000000021 = {
+			isa = PBXFileReference;
+			lastKnownFileType = net.daringfireball.markdown;
+			path = "README.md";
+			sourceTree = "<group>";
+		};
+		000000000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				00000000000000000000000C,
+				000000000000000000000012,
+				000000000000000000000014,
+				000000000000000000000016,
+				00000000000000000000001B,
+				000000000000000000000020,
+				000000000000000000000021,
+				000000000000000000000003,
+			);
+			sourceTree = "<group>";
+		};
+		000000000000000000000022 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = "macosx";
+				MACOSX_DEPLOYMENT_TARGET = "15.0";
+				SWIFT_VERSION = "5.0";
+				CLANG_ENABLE_MODULES = "YES";
+				SWIFT_STRICT_CONCURRENCY = "minimal";
+				OTHER_SWIFT_FLAGS = "$(inherited) -file-prefix-map \"$(SRCROOT)=VoyagerOne\" -debug-prefix-map \"$(SRCROOT)=VoyagerOne\"";
+				CODE_SIGN_STYLE = "Manual";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = "NO";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = "YES";
+				ENABLE_USER_SCRIPT_SANDBOXING = "YES";
+				ENABLE_DEBUG_DYLIB = "NO";
+				ONLY_ACTIVE_ARCH = "YES";
+				CURRENT_PROJECT_VERSION = "5";
+				MARKETING_VERSION = "1.0.4";
+				DEAD_CODE_STRIPPING = "YES";
+				SUPPORTED_PLATFORMS = "macosx";
+				SWIFT_EMIT_LOC_STRINGS = "NO";
+				STRING_CATALOG_GENERATE_SYMBOLS = "NO";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				ENABLE_TESTABILITY = "YES";
+				DEBUG_INFORMATION_FORMAT = "dwarf";
+			};
+			name = Debug;
+		};
+		000000000000000000000023 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = "macosx";
+				MACOSX_DEPLOYMENT_TARGET = "15.0";
+				SWIFT_VERSION = "5.0";
+				CLANG_ENABLE_MODULES = "YES";
+				SWIFT_STRICT_CONCURRENCY = "minimal";
+				OTHER_SWIFT_FLAGS = "$(inherited) -file-prefix-map \"$(SRCROOT)=VoyagerOne\" -debug-prefix-map \"$(SRCROOT)=VoyagerOne\"";
+				CODE_SIGN_STYLE = "Manual";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = "NO";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = "YES";
+				ENABLE_USER_SCRIPT_SANDBOXING = "YES";
+				ENABLE_DEBUG_DYLIB = "NO";
+				ONLY_ACTIVE_ARCH = "YES";
+				CURRENT_PROJECT_VERSION = "5";
+				MARKETING_VERSION = "1.0.4";
+				DEAD_CODE_STRIPPING = "YES";
+				SUPPORTED_PLATFORMS = "macosx";
+				SWIFT_EMIT_LOC_STRINGS = "NO";
+				STRING_CATALOG_GENERATE_SYMBOLS = "NO";
+				SWIFT_COMPILATION_MODE = "wholemodule";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				DEBUG_INFORMATION_FORMAT = "dwarf";
+				GCC_GENERATE_DEBUGGING_SYMBOLS = "NO";
+				COPY_PHASE_STRIP = "NO";
+				STRIP_INSTALLED_PRODUCT = "YES";
+			};
+			name = Release;
+		};
+		000000000000000000000024 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000000000022,
+				000000000000000000000023,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000025 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = "com.voyagerone.mac";
+				PRODUCT_MODULE_NAME = "VoyagerOne";
+				PRODUCT_NAME = "Voyager One";
+				GENERATE_INFOPLIST_FILE = "NO";
+				INFOPLIST_FILE = "Resources/Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				ENABLE_APP_SANDBOX = "NO";
+			};
+			name = Debug;
+		};
+		000000000000000000000026 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = "com.voyagerone.mac";
+				PRODUCT_MODULE_NAME = "VoyagerOne";
+				PRODUCT_NAME = "Voyager One";
+				GENERATE_INFOPLIST_FILE = "NO";
+				INFOPLIST_FILE = "Resources/Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				ENABLE_APP_SANDBOX = "NO";
+			};
+			name = Release;
+		};
+		000000000000000000000027 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000000000025,
+				000000000000000000000026,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000028 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = "com.voyagerone.mac.service";
+				PRODUCT_NAME = "VoyagerOneService";
+				SKIP_INSTALL = "YES";
+				GENERATE_INFOPLIST_FILE = "YES";
+				CREATE_INFOPLIST_SECTION_IN_BINARY = "YES";
+				OTHER_CODE_SIGN_FLAGS = "--identifier com.voyagerone.mac.service";
+			};
+			name = Debug;
+		};
+		000000000000000000000029 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = "com.voyagerone.mac.service";
+				PRODUCT_NAME = "VoyagerOneService";
+				SKIP_INSTALL = "YES";
+				GENERATE_INFOPLIST_FILE = "YES";
+				CREATE_INFOPLIST_SECTION_IN_BINARY = "YES";
+				OTHER_CODE_SIGN_FLAGS = "--identifier com.voyagerone.mac.service";
+			};
+			name = Release;
+		};
+		00000000000000000000002A = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000000000028,
+				000000000000000000000029,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		00000000000000000000002B = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = "com.voyagerone.mac.tests";
+				PRODUCT_NAME = "VoyagerOneTests";
+				GENERATE_INFOPLIST_FILE = "YES";
+				ENABLE_HARDENED_RUNTIME = "NO";
+				SKIP_INSTALL = "YES";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks";
+			};
+			name = Debug;
+		};
+		00000000000000000000002C = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = "com.voyagerone.mac.tests";
+				PRODUCT_NAME = "VoyagerOneTests";
+				GENERATE_INFOPLIST_FILE = "YES";
+				ENABLE_HARDENED_RUNTIME = "NO";
+				SKIP_INSTALL = "YES";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks";
+			};
+			name = Release;
+		};
+		00000000000000000000002D = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00000000000000000000002B,
+				00000000000000000000002C,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		00000000000000000000002E = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000000000005;
+			remoteInfo = VoyagerOneService;
+		};
+		00000000000000000000002F = {
+			isa = PBXTargetDependency;
+			target = 000000000000000000000005;
+			targetProxy = 00000000000000000000002E;
+		};
+		000000000000000000000031 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000017;
+		};
+		000000000000000000000032 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000018;
+		};
+		000000000000000000000033 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000019;
+		};
+		000000000000000000000030 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000031,
+				000000000000000000000032,
+				000000000000000000000033,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000035 = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000001D;
+			settings = { ATTRIBUTES = (CodeSignOnCopy, ); };
+		};
+		000000000000000000000034 = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "Contents/Helpers";
+			dstSubfolderSpec = 1;
+			name = "Embed Voyager One Service";
+			files = (
+				000000000000000000000035,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000037 = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000000D;
+		};
+		000000000000000000000038 = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000000E;
+		};
+		000000000000000000000039 = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000000F;
+		};
+		00000000000000000000005A = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000059;
+		};
+		00000000000000000000003A = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000010;
+		};
+		00000000000000000000003B = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000011;
+		};
+		00000000000000000000003C = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000007;
+		};
+		00000000000000000000003D = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000009;
+		};
+		00000000000000000000003E = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000000A;
+		};
+		00000000000000000000003F = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000000B;
+		};
+		000000000000000000000036 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000037,
+				000000000000000000000038,
+				000000000000000000000039,
+				00000000000000000000005A,
+				00000000000000000000003A,
+				00000000000000000000003B,
+				00000000000000000000003C,
+				00000000000000000000003D,
+				00000000000000000000003E,
+				00000000000000000000003F,
+				000000000000000000000056,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000040 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000004 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000027;
+			buildPhases = (
+				000000000000000000000036,
+				000000000000000000000040,
+				000000000000000000000030,
+				000000000000000000000034,
+			);
+			buildRules = ();
+			dependencies = (
+				00000000000000000000002F,
+			);
+			name = "Voyager One";
+			productName = "Voyager One";
+			productReference = 00000000000000000000001C;
+			productType = "com.apple.product-type.application";
+		};
+		000000000000000000000042 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000013;
+		};
+		000000000000000000000043 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000007;
+		};
+		000000000000000000000044 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000008;
+		};
+		000000000000000000000045 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000009;
+		};
+		000000000000000000000046 = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000000A;
+		};
+		000000000000000000000041 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000042,
+				000000000000000000000043,
+				000000000000000000000044,
+				000000000000000000000045,
+				000000000000000000000046,
+				000000000000000000000051,
+				00000000000000000000005E,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000047 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000005 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 00000000000000000000002A;
+			buildPhases = (
+				000000000000000000000041,
+				000000000000000000000047,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = "VoyagerOneService";
+			productName = "VoyagerOneService";
+			productReference = 00000000000000000000001D;
+			productType = "com.apple.product-type.tool";
+		};
+		000000000000000000000049 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000015;
+		};
+		00000000000000000000004A = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000007;
+		};
+		00000000000000000000004B = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000008;
+		};
+		00000000000000000000004C = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000009;
+		};
+		00000000000000000000004D = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000000A;
+		};
+		00000000000000000000004E = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000000B;
+		};
+		000000000000000000000048 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000049,
+				000000000000000000000058,
+				00000000000000000000005C,
+				00000000000000000000004A,
+				00000000000000000000004B,
+				00000000000000000000004C,
+				00000000000000000000004D,
+				00000000000000000000004E,
+				000000000000000000000052,
+				00000000000000000000005F,
+				000000000000000000000057,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000004F = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000006 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 00000000000000000000002D;
+			buildPhases = (
+				000000000000000000000048,
+				00000000000000000000004F,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = "VoyagerOneTests";
+			productName = "VoyagerOneTests";
+			productReference = 00000000000000000000001E;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		000000000000000000000001 = {
+			isa = PBXProject;
+			attributes = { BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 2660; };
+			buildConfigurationList = 000000000000000000000024;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = ru;
+			hasScannedForEncodings = 0;
+			knownRegions = (ru, en, Base, );
+			mainGroup = 000000000000000000000002;
+			productRefGroup = 000000000000000000000003;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				000000000000000000000004,
+				000000000000000000000005,
+				000000000000000000000006,
+			);
+		};
+	};
+	rootObject = 000000000000000000000001;
+}

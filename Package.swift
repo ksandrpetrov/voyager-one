@@ -1,0 +1,12 @@
+// swift-tools-version: 5.9
+import PackageDescription
+
+// Independent tests can run without installing or authorizing the macOS app.
+let package = Package(
+    name: "VoyagerOne",
+    platforms: [.macOS("15.0")],
+    targets: [
+        .target(name: "VoyagerCore", path: "Sources/Shared"),
+        .testTarget(name: "VoyagerOneTests", dependencies: ["VoyagerCore"], path: "Tests")
+    ]
+)
