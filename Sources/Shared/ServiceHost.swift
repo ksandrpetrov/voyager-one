@@ -18,14 +18,25 @@ private final class Endpoint: NSObject, ServiceProtocol {
     }
 }
 
-final class ServiceHost: NSObject, NSXPCListenerDelegate {
+// Mutable session state is confined to one serial queue. The local app uses
+// a private queue. Legacy XPC callbacks and their connection table use main.
+final class ServiceHost: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
     private let engine: SessionEngine
     fileprivate private(set) var clients = [UUID: NSXPCConnection]()
     private let user: uid_t
-    private let timer = DispatchSource.makeTimerSource(queue: .main)
+    private let records: [URL]
+    private let queue: DispatchQueue
+    private let timer: DispatchSourceTimer
+    private let displays: DisplayProtocol?
+    private let localClient = UUID()
     private var batterySource: CFRunLoopSource?
 
-    init(user: uid_t, engine: SessionEngine) {
+    init(user: uid_t, engine: SessionEngine, displays: DisplayProtocol? = nil,
+         queue: DispatchQueue = .main, records: [URL] = [SessionRecord.url]) {
+        self.records = records
+        self.displays = displays
+        self.queue = queue
+        self.timer = DispatchSource.makeTimerSource(queue: queue)
         self.engine = engine
         self.user = user
         super.init()
@@ -34,7 +45,10 @@ final class ServiceHost: NSObject, NSXPCListenerDelegate {
         if let source = IOPSNotificationCreateRunLoopSource({ context in
             guard let context else { return }
             let service = Unmanaged<ServiceHost>.fromOpaque(context).takeUnretainedValue()
-            if service.engine.nextCheck != nil { service.check() }
+            service.queue.async { [weak service] in
+                guard let service, service.engine.nextCheck != nil else { return }
+                service.check()
+            }
         }, Unmanaged.passUnretained(self).toOpaque())?.takeRetainedValue() {
             batterySource = source
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
@@ -48,7 +62,7 @@ final class ServiceHost: NSObject, NSXPCListenerDelegate {
     }
 
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
-        guard user != 0, connection.effectiveUserIdentifier == user else { return false }
+        guard displays == nil, user != 0, connection.effectiveUserIdentifier == user else { return false }
         let id = UUID()
         connection.exportedInterface = NSXPCInterface(with: ServiceProtocol.self)
         connection.exportedObject = Endpoint(host: self, id: id)
@@ -67,7 +81,16 @@ final class ServiceHost: NSObject, NSXPCListenerDelegate {
         return true
     }
 
-    // Keep ownership, timer and restoration in one queue even if the UI exits.
+    // The app uses one local client. An administrator dialog must never block
+    // the main thread or let a second command overtake the pending request.
+    func submit(_ command: Command) async -> Snapshot {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: self.request(command, client: self.localClient))
+            }
+        }
+    }
+
     func request(_ command: Command, client: UUID) -> Snapshot {
         // Edits belong to the running session. A late timer callback must
         // not let an expired session accept a new cutoff or duration.
@@ -103,7 +126,7 @@ final class ServiceHost: NSObject, NSXPCListenerDelegate {
             // confirmed this choice, so keep the previous user preference.
             state.error = state.message ?? "Сеанс уже завершён."
         }
-        SessionRecord.annotate(&state)
+        for record in records { SessionRecord.annotate(&state, at: record) }
         return state
     }
 
@@ -116,13 +139,18 @@ final class ServiceHost: NSObject, NSXPCListenerDelegate {
         defer { schedule() }
         guard let check = engine.check() else { return }
         let finish: (Int) -> Void = { [weak self] result in
-            DispatchQueue.main.async { [weak self] in
+            self?.queue.async { [weak self] in
                 self?.engine.complete(check, noExternalDisplay: result == 0 ? true : (result == 1 ? false : nil))
             }
         }
-        guard let proxy = clients[check.client]?.remoteObjectProxyWithErrorHandler({ _ in finish(-1) })
-                as? DisplayProtocol else { finish(-1); return }
-        proxy.displays(reply: finish)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { finish(-1) }
+        if let displays {
+            displays.displays(reply: finish)
+        } else if let proxy = clients[check.client]?.remoteObjectProxyWithErrorHandler({ _ in finish(-1) }) as? DisplayProtocol {
+            proxy.displays(reply: finish)
+        } else {
+            finish(-1)
+            return
+        }
+        queue.asyncAfter(deadline: .now() + 2) { finish(-1) }
     }
 }

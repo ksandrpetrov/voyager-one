@@ -57,15 +57,12 @@ struct AppVisibility: Equatable {
 
 /// An action in progress is separate from the last confirmed state of the Mac.
 enum SessionActivity: Equatable {
-    case install, update, remove, verifyService
+    case remove
     case request(Command)
 
     var title: String {
         switch self {
-        case .install: return tr("activity.install")
-        case .update: return tr("activity.update")
         case .remove: return tr("activity.remove")
-        case .verifyService: return tr("activity.verify")
         case .request(.begin(_, _, true)): return tr("activity.transfer")
         case .request(.begin(0, _, false)), .request(.beginOpenLid(0, _)): return tr("activity.untimed")
         case .request(.changeLidBehavior): return tr("activity.changeMode")

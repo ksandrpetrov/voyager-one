@@ -110,6 +110,24 @@ enum Monotonic {
 /// mistaken for a setting that can be taken over or cleared.
 enum SessionRecord {
     static let url = URL(fileURLWithPath: "/private/var/db/com.voyagerone.mac.awake")
+    // An open-lid session needs no administrator authorization, even before
+    // the first full session creates the system journal.
+    static let userLock = FileManager.default.temporaryDirectory.appendingPathComponent("com.voyagerone.mac.lock")
+
+    static func lock(_ url: URL) throws -> FileHandle {
+        let fd = open(url.path, O_RDWR | O_CREAT | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        var info = stat()
+        guard fd >= 0, fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              info.st_uid == getuid(), info.st_nlink == 1 else {
+            if fd >= 0 { close(fd) }
+            throw VoyagerError("Не удалось открыть запись сеанса Voyager One.")
+        }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            close(fd)
+            throw VoyagerError("Сном уже управляет другой сеанс Voyager One.")
+        }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
     enum Status { case idle, running, interrupted, unavailable }
     static func status(at url: URL = SessionRecord.url) -> Status {
         let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
@@ -140,28 +158,35 @@ enum SessionRecord {
     }
 }
 
-/// The service owns this assertion for one XPC client. Neither the assertion
-/// nor the lock survives process exit. Never change pmset or the recovery marker.
+/// Neither the assertion nor the lock survives process exit. Never change pmset
+/// or the recovery marker.
 final class IdleSleepLease {
     static let name = "Voyager One - Prevent idle system sleep"
     private let record: URL
+    private let userLock: URL?
+    private var local: FileHandle?
     private var descriptor: Int32 = -1
     private var assertion: IOPMAssertionID?
     var held: Bool { assertion != nil }
 
-    init(record: URL = SessionRecord.url) { self.record = record }
+    init(record: URL = SessionRecord.url, userLock: URL? = nil) {
+        self.record = record
+        self.userLock = userLock
+    }
 
     func acquire() throws {
         guard !held else { throw VoyagerError("Сеанс уже запущен.") }
-        // The installer creates this file. Share its lock with full sessions
-        // and service updates, without truncating another owner's journal.
+        let userFile = try userLock.map(SessionRecord.lock)
+        // Also honor any journal owned by an older version. Only a genuinely
+        // absent journal is optional, and only with the user lock held.
         let fd = open(record.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        let missing = fd < 0 && errno == ENOENT && userFile != nil
         var metadata = stat()
-        guard fd >= 0, fstat(fd, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG else {
+        guard missing || (fd >= 0 && fstat(fd, &metadata) == 0 && metadata.st_mode & S_IFMT == S_IFREG) else {
             if fd >= 0 { close(fd) }
-            throw VoyagerError("Не удалось открыть запись сеанса. Проверьте службу Voyager One.")
+            throw VoyagerError("Не удалось открыть запись сеанса Voyager One.")
         }
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+        guard missing || flock(fd, LOCK_EX | LOCK_NB) == 0 else {
             close(fd)
             throw VoyagerError("Запись сеанса занята. Повторите попытку.")
         }
@@ -170,9 +195,10 @@ final class IdleSleepLease {
                                                 IOPMAssertionLevel(kIOPMAssertionLevelOn),
                                                 Self.name as CFString, &id)
         guard result == kIOReturnSuccess else {
-            close(fd)
+            if fd >= 0 { close(fd) }
             throw VoyagerError("macOS не подтвердила запрет сна при бездействии.")
         }
+        local = userFile
         descriptor = fd
         assertion = id
     }
@@ -181,10 +207,11 @@ final class IdleSleepLease {
         guard let assertion else { return }
         let result = IOPMAssertionRelease(assertion)
         guard result == kIOReturnSuccess || result == kIOReturnNotFound else {
-            throw VoyagerError("Не удалось снять запрет сна при бездействии. Служба повторит попытку.")
+            throw VoyagerError("Не удалось снять запрет сна при бездействии. Voyager One повторит попытку.")
         }
         self.assertion = nil
-        close(descriptor)
+        if descriptor >= 0 { close(descriptor) }
+        local = nil
         descriptor = -1
     }
 

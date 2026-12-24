@@ -202,7 +202,7 @@ final class SessionEngine {
             notice = completion
             problem = onlyJournalRemains
                 ? "Не удалось закрыть запись сеанса. Voyager One попробует ещё раз."
-                : "macOS пока не подтвердила снятие запрета сна. Служба повторит попытку."
+                : "macOS пока не подтвердила снятие запрета сна. Voyager One повторит попытку."
             return false
         }
     }

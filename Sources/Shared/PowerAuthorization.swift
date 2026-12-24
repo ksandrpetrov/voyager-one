@@ -1,10 +1,23 @@
 import Foundation
 import Darwin
 
-/// Executed only by the locally installed service. The app supplies typed
-/// session requests over XPC. No path, script text or PID comes from a client.
+/// Only fixed operations generated here are passed to the macOS dialog.
 enum PowerAuthorization {
     static let record = SessionRecord.url
+
+    static func interactive(_ script: String) -> (String, [String]) {
+        let purpose = script == release ? tr("authorize.release") : tr("authorize.session")
+        return administrator(script, prompt: purpose)
+    }
+
+    static func administrator(_ script: String, prompt: String) -> (String, [String]) {
+        let appleScript = """
+        on run argv
+          do shell script (item 1 of argv) with administrator privileges with prompt (item 2 of argv)
+        end run
+        """
+        return ("/usr/bin/osascript", ["-e", appleScript, script, prompt])
+    }
 
     static func command(_ script: String) -> (String, [String]) {
         // The helper inherits its privileges from the user-approved installation.
@@ -84,9 +97,11 @@ enum PowerAuthorization {
         """
     }
 
+    static let cancelled = "Действие отменено."
+
     static func error(_ output: String) -> VoyagerError {
         if output.contains("(-128)") || output.contains("VO_CANCELLED") {
-            return VoyagerError("Действие отменено.")
+            return VoyagerError(cancelled)
         }
         if output.contains("VO_BUSY") { return VoyagerError("Сном уже управляет другой сеанс Voyager One.") }
         if output.contains("VO_CHANGED") { return VoyagerError("Настройки сна изменились. Проверьте состояние и повторите действие.") }
@@ -94,26 +109,32 @@ enum PowerAuthorization {
         if output.contains("VO_WRITE") { return VoyagerError("macOS не подтвердила включение режима. Проверьте настройки питания.") }
         if output.contains("VO_RESTORE") { return VoyagerError("Не удалось разрешить сон. Повторите попытку.") }
         if output.contains("VO_RECORD") { return VoyagerError("Не удалось открыть запись сеанса Voyager One.") }
-        return VoyagerError("Службе не удалось изменить режим сна. Проверьте её в настройках Voyager One.")
+        return VoyagerError("Не удалось изменить режим сна. Проверьте права администратора и настройки питания.")
     }
 }
 
 /// Serialized by ServiceHost. A pipe keeps a /bin/cat process alive.
-/// Its only writer belongs to the service. Close, crash and SIGKILL all cause EOF.
+/// Its only writer belongs to the owner. Close, crash and SIGKILL all cause EOF.
 /// The fixed command waits for that PID, then restores sleep without a prompt.
 final class PowerLease {
     typealias Status = SessionRecord.Status
     typealias Invocation = (String) -> (String, [String])
     private let record: URL
     private let invocation: Invocation
+    private let userLock: URL?
+    private var local: FileHandle?
+    private let authorizationTimeout: TimeInterval
     private var writer: FileHandle?
     private var keeper: Process?
     private var script: Process?
     private var output: Pipe?
     private var token: UUID?
 
-    init(record: URL = PowerAuthorization.record, invocation: @escaping Invocation = PowerAuthorization.command) {
+    init(record: URL = PowerAuthorization.record, userLock: URL? = nil,
+         authorizationTimeout: TimeInterval = 12, invocation: @escaping Invocation = PowerAuthorization.command) {
         self.record = record
+        self.userLock = userLock
+        self.authorizationTimeout = authorizationTimeout
         self.invocation = invocation
     }
 
@@ -130,8 +151,9 @@ final class PowerLease {
         return (try? String(contentsOf: record, encoding: .utf8)) == token.uuidString
     }
 
-    func start(takeOver: Bool, timeout: TimeInterval = 12) throws {
+    func start(takeOver: Bool, timeout: TimeInterval? = nil) throws {
         guard script == nil else { throw VoyagerError("Предыдущий сеанс ещё не завершён.") }
+        let userFile = try userLock.map(SessionRecord.lock)
         let pipe = Pipe()
         let child = Process()
         child.executableURL = URL(fileURLWithPath: "/bin/cat")
@@ -139,6 +161,7 @@ final class PowerLease {
         child.standardOutput = FileHandle.nullDevice
         child.standardError = FileHandle.nullDevice
         try child.run()
+        local = userFile
         writer = pipe.fileHandleForWriting
         keeper = child
 
@@ -158,13 +181,13 @@ final class PowerLease {
             try task.run()
             script = task
             output = messages
-            let limit = Monotonic.now() + timeout
+            let limit = Monotonic.now() + (timeout ?? authorizationTimeout)
             while task.isRunning && Monotonic.now() < limit {
                 if isAlive { return }
                 Thread.sleep(forTimeInterval: 0.05)
             }
             if task.isRunning {
-                throw VoyagerError("Служба не подтвердила запуск сеанса.")
+                throw VoyagerError("macOS не ответила вовремя. Проверьте состояние и повторите попытку.")
             }
             throw PowerAuthorization.error(diagnostic())
         } catch {
@@ -210,6 +233,7 @@ final class PowerLease {
     }
 
     private func reset() {
+        local = nil
         writer = nil
         keeper = nil
         output = nil
@@ -218,8 +242,10 @@ final class PowerLease {
     }
 
     func allowExternalSleep() throws {
+        let lock = try userLock.map(SessionRecord.lock)
+        defer { try? lock?.close() }
         let (path, arguments) = invocation(PowerAuthorization.release)
-        let result = try Tool.run(path, arguments, timeout: 12)
+        let result = try Tool.run(path, arguments, timeout: authorizationTimeout)
         guard result.status == 0 else { throw PowerAuthorization.error(result.output) }
     }
 }
