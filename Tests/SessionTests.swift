@@ -123,7 +123,7 @@ final class SessionTests: XCTestCase {
     func testLidSwitchPreservesOriginalDeadlineAndThresholdInBothDirections() {
         for minutes in Voyager.presets {
             let r = Rig()
-            let host = ServiceHost(user: getuid(), engine: r.engine)
+            let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
             _ = r.start(minutes)
             _ = r.send(.threshold(35))
             r.time += 75
@@ -214,7 +214,7 @@ final class SessionTests: XCTestCase {
 
     func testLidSwitchCannotReportSuccessIfTimerExpiresWhileAcquiring() {
         let r = Rig()
-        let host = ServiceHost(user: getuid(), engine: r.engine)
+        let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
         r.start()
         r.time += 899
         r.idle.onAcquire = { [unowned r] in r.time += 2 }
@@ -256,7 +256,7 @@ final class SessionTests: XCTestCase {
 
     func testExpiredOrBlockedLidChangeDoesNotRestartTheSession() {
         let r = Rig()
-        let host = ServiceHost(user: getuid(), engine: r.engine)
+        let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
         _ = r.send(.beginOpenLid(minutes: 15, threshold: 25))
         r.power = .unknown
         let blocked = host.request(.changeLidBehavior(.keepAwake), client: r.client)
@@ -379,7 +379,7 @@ final class SessionTests: XCTestCase {
         for callbackFirst in [true, false] {
             for minutes in Voyager.presets {
                 let r = Rig()
-                let host = ServiceHost(user: getuid(), engine: r.engine)
+                let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
                 r.lid = false
                 r.start()
                 r.time += 900
@@ -401,7 +401,7 @@ final class SessionTests: XCTestCase {
 
     func testDurationEditRequiresTheOriginalOwnerAndPreservesCutoff() throws {
         let r = Rig()
-        let host = ServiceHost(user: getuid(), engine: r.engine)
+        let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
         let change = Command.changeDuration(minutes: 30)
         XCTAssertNotNil(host.request(change, client: r.client).error)
         XCTAssertTrue(r.writes.isEmpty)
@@ -431,7 +431,7 @@ final class SessionTests: XCTestCase {
     func testRejectedDurationEditKeepsDeadlineAndBatteryProtection() throws {
         let r = Rig()
         r.lid = false
-        let host = ServiceHost(user: getuid(), engine: r.engine)
+        let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
         r.start()
         r.time += 25
         let change = Command.changeDuration(minutes: 0)
@@ -633,7 +633,7 @@ final class SessionTests: XCTestCase {
             for battery in [Battery.unknown, Battery(onBattery: true), Battery(onBattery: true, percent: 20),
                             Battery(onBattery: true, percent: 18)] {
                 let r = Rig()
-                let host = ServiceHost(user: getuid(), engine: r.engine)
+                let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
                 r.disabled = transfer
                 r.readDelay = 2
                 r.onRead = { [weak r] in r?.power = battery }
@@ -674,7 +674,7 @@ final class SessionTests: XCTestCase {
     func testStartRequiresKnownPowerAfterFinalVerification() {
         for battery in [Battery.unknown, Battery(onBattery: true), Battery(onBattery: true, percent: 20)] {
             let r = Rig()
-            let host = ServiceHost(user: getuid(), engine: r.engine)
+            let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
             // The first read is before the write. Lose power data during its verification.
             r.onRead = { [weak r] in
                 if r?.exists == true { r?.power = battery }
@@ -691,7 +691,7 @@ final class SessionTests: XCTestCase {
     func testLostBatteryReadingDoesNotReplaceAnExistingDeadline() throws {
         for duration in [0, 15, 60] {
             let r = Rig()
-            let host = ServiceHost(user: getuid(), engine: r.engine)
+            let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
             r.start()
             r.time += 60
             r.onRead = { [weak r] in r?.power = Battery(onBattery: true) }
@@ -706,7 +706,7 @@ final class SessionTests: XCTestCase {
 
     func testReplacementCanContinueOnACWithoutChargeReading() {
         let r = Rig()
-        let host = ServiceHost(user: getuid(), engine: r.engine)
+        let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
         r.start()
         r.onRead = { [weak r] in r?.power = Battery(onBattery: false) }
         let reply = host.request(.begin(minutes: 60, threshold: 20, takeOver: false), client: r.client)
@@ -720,7 +720,7 @@ final class SessionTests: XCTestCase {
         enum Failure { case read, write, clear }
         for failure in [Failure.read, .write, .clear] {
             let r = Rig()
-            let host = ServiceHost(user: getuid(), engine: r.engine)
+            let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
             r.lid = false
             r.start(30)
             r.power = Battery(onBattery: true, percent: 23)
@@ -754,7 +754,7 @@ final class SessionTests: XCTestCase {
     func testRecoveryCannotAcknowledgeARejectedCutoffOrAnotherClient() {
         for owner in [true, false] {
             let r = Rig()
-            let host = ServiceHost(user: getuid(), engine: r.engine)
+            let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
             r.start()
             r.power = Battery(onBattery: true, percent: 20)
             r.ignoreWrite = true
@@ -769,7 +769,7 @@ final class SessionTests: XCTestCase {
     func testPendingRestoreAcknowledgesOnlyCutoffsReceivedBeforeExpiry() {
         for arrivedInTime in [true, false] {
             let r = Rig()
-            let host = ServiceHost(user: getuid(), engine: r.engine)
+            let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
             r.start()
             r.time += arrivedInTime ? 899 : 900
             r.readDelay = 2
@@ -786,7 +786,7 @@ final class SessionTests: XCTestCase {
     func testUnwarnedCutoffCannotStopATimerWhileTheChangeIsInTransit() throws {
         for charge in [23, 25] {
             let r = Rig()
-            let host = ServiceHost(user: getuid(), engine: r.engine)
+            let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
             r.start(30)
             r.time += 60
             let change = Command.threshold(25, preventImmediateStop: true)
@@ -813,7 +813,7 @@ final class SessionTests: XCTestCase {
     func testGuardedCutoffStillAllowsSafeChangesAndProtectsAtTheNewLevel() {
         for input in [Battery(onBattery: false, percent: 18), Battery(onBattery: true, percent: 26)] {
             let r = Rig()
-            let host = ServiceHost(user: getuid(), engine: r.engine)
+            let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
             r.lid = false
             r.start(0)
             r.power = input
@@ -831,7 +831,7 @@ final class SessionTests: XCTestCase {
 
     func testRefusedCutoffDoesNotDisableExistingProtection() {
         let r = Rig()
-        let host = ServiceHost(user: getuid(), engine: r.engine)
+        let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
         r.lid = false
         r.start(0)
         r.power = Battery(onBattery: true, percent: 20)
@@ -850,7 +850,7 @@ final class SessionTests: XCTestCase {
                     for guarded in [true, nil] as [Bool?] {
                         let r = Rig()
                         r.lid = false
-                        let host = ServiceHost(user: getuid(), engine: r.engine)
+                        let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
                         r.power = Battery(onBattery: false, percent: charge)
                         r.start(duration)
                         XCTAssertEqual(host.request(.threshold(30), client: r.client).threshold, 30)
@@ -876,7 +876,7 @@ final class SessionTests: XCTestCase {
         for power in [Battery(onBattery: false, percent: 18), Battery(onBattery: true, percent: 21)] {
             let r = Rig()
             r.lid = false
-            let host = ServiceHost(user: getuid(), engine: r.engine)
+            let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
             r.start(30)
             r.time += 60
             r.power = power
@@ -898,7 +898,7 @@ final class SessionTests: XCTestCase {
         for callbackFirst in [false, true] {
             let r = Rig()
             r.lid = false
-            let host = ServiceHost(user: getuid(), engine: r.engine)
+            let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
             r.start()
             r.time += 900
             if callbackFirst { host.check() }
@@ -919,7 +919,7 @@ final class SessionTests: XCTestCase {
                 for guarded in [true, nil] as [Bool?] {
                     let r = Rig()
                     r.lid = false
-                    let host = ServiceHost(user: getuid(), engine: r.engine)
+                    let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
                     r.start()
                     r.time += 899.875
                     r.batteryReadDelay = delay
@@ -966,7 +966,7 @@ final class SessionTests: XCTestCase {
     func testThresholdAcceptedBeforeDeadlineRemainsConfirmedIfReadCrossesIt() {
         let r = Rig()
         r.lid = false
-        let host = ServiceHost(user: getuid(), engine: r.engine)
+        let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
         r.start()
         r.time += 899
         r.readDelay = 2
@@ -982,7 +982,7 @@ final class SessionTests: XCTestCase {
         for minutes in Voyager.presets {
             let r = Rig()
             r.lid = false
-            let host = ServiceHost(user: getuid(), engine: r.engine)
+            let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
             r.start()
             r.time += 899.875
             r.readDelay = 0.25
@@ -1001,7 +1001,7 @@ final class SessionTests: XCTestCase {
     func testDurationChangeVerifiedBeforeDeadlineStartsFreshCountdown() {
         let r = Rig()
         r.lid = false
-        let host = ServiceHost(user: getuid(), engine: r.engine)
+        let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
         r.start()
         r.time += 899.5
         r.readDelay = 0.25
@@ -1021,7 +1021,7 @@ final class SessionTests: XCTestCase {
     func testTimerExpiresDuringRoutinePowerRead() {
         let r = Rig()
         r.lid = false
-        let host = ServiceHost(user: getuid(), engine: r.engine)
+        let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
         r.start()
         r.time += 899
         r.readDelay = 2
@@ -1036,7 +1036,7 @@ final class SessionTests: XCTestCase {
     func testTimerExpiresWhileReadingStatusBetweenPeriodicChecks() {
         let r = Rig()
         r.lid = false
-        let host = ServiceHost(user: getuid(), engine: r.engine)
+        let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
         r.start()
         r.time += 895
         XCTAssertEqual(host.request(.status, client: r.client).mode, .active)
@@ -1049,7 +1049,7 @@ final class SessionTests: XCTestCase {
     func testStatusDropsWatchLostDuringPowerReadForEitherClient() {
         for owner in [true, false] {
             let r = Rig()
-            let host = ServiceHost(user: getuid(), engine: r.engine)
+            let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
             r.start()
             r.time += 4
             r.onRead = { [weak r] in r?.isAlive = false }
@@ -1066,7 +1066,7 @@ final class SessionTests: XCTestCase {
         for command in [Command.threshold(35), .begin(minutes: 30, threshold: 20, takeOver: false),
                         .changeDuration(minutes: 30)] {
             let r = Rig()
-            let host = ServiceHost(user: getuid(), engine: r.engine)
+            let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
             r.start()
             r.time += 4
             r.onRead = { [weak r] in r?.isAlive = false }
@@ -1102,7 +1102,7 @@ final class SessionTests: XCTestCase {
     func testStatusHonorsUnplugDuringPowerReadForEitherClient() {
         for owner in [true, false] {
             let r = Rig()
-            let host = ServiceHost(user: getuid(), engine: r.engine)
+            let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
             r.lid = false
             r.power = Battery(onBattery: false, percent: 20)
             r.start()
@@ -1120,7 +1120,7 @@ final class SessionTests: XCTestCase {
     func testStatusLeavesSessionRunningWhenBatteryIsNotLowAfterRead() {
         for charge in [21, nil] as [Int?] {
             let r = Rig()
-            let host = ServiceHost(user: getuid(), engine: r.engine)
+            let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
             r.start()
             r.time += 4
             r.onRead = { [weak r] in r?.power = Battery(onBattery: true, percent: charge) }
@@ -1133,7 +1133,7 @@ final class SessionTests: XCTestCase {
 
     func testConfirmedThresholdDoesNotKeepASupersededPowerError() {
         let r = Rig()
-        let host = ServiceHost(user: getuid(), engine: r.engine)
+        let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
         r.start()
         r.time += 4
         var reads = 0
@@ -1151,7 +1151,7 @@ final class SessionTests: XCTestCase {
 
     func testAppliedThresholdAndFailedPowerReadHaveSeparateOutcomes() {
         let r = Rig()
-        let host = ServiceHost(user: getuid(), engine: r.engine)
+        let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
         r.start()
         r.time += 4
         r.shouldFailRead = true
@@ -1175,7 +1175,7 @@ final class SessionTests: XCTestCase {
 
     func testStatusReportsVerifiedBatteryStopAfterTransientReadFailure() {
         let r = Rig()
-        let host = ServiceHost(user: getuid(), engine: r.engine)
+        let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
         r.lid = false
         r.start()
         r.time += 4
@@ -1430,7 +1430,7 @@ final class SessionTests: XCTestCase {
 
     func testRejectedTimerChangeStillReportsBatteryStop() {
         let r = Rig()
-        let host = ServiceHost(user: getuid(), engine: r.engine)
+        let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
         r.lid = false
         r.start()
         r.power = Battery(onBattery: true, percent: 18)
@@ -1689,34 +1689,28 @@ final class SessionTests: XCTestCase {
         XCTAssertFalse(Voyager.validHash(String(repeating: "x", count: 40)))
     }
 
-    func testServiceConfigurationAndShellSyntax() throws {
-        let hash = String(repeating: "a2", count: 20)
-        let setup = ServiceSetup(uid: 502, clientHash: hash, serviceHash: hash,
-                                 embeddedPath: "/Users/Example's Mac/Voyager One.app/Contents/Helpers/VoyagerOneService")
-        let data = try setup.launchDescription()
-        let job = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
-        XCTAssertEqual(job["ProgramArguments"] as? [String], [Voyager.executable, "502", hash])
-        XCTAssertEqual(job["MachServices"] as? [String: Bool], [Voyager.service: true])
-        let install = try setup.installScript()
-        XCTAssertTrue(install.contains("Example'\\''s Mac"))
-        for script in [install, ServiceSetup.uninstallScript(uid: 502)] {
-            // -n only parses and never executes the installation commands.
-            let syntax = try Tool.run("/bin/sh", ["-n", "-c", script])
-            XCTAssertEqual(syntax.status, 0, syntax.output)
-            XCTAssertTrue(script.contains("VO_SESSION"))
-            XCTAssertTrue(script.contains("VO_OTHER_USER"))
-            XCTAssertFalse(script.contains("sudo"))
-        }
+    func testLegacyRemovalChecksOwnerAndSessionBeforeChangingFiles() throws {
+        let script = ServiceSetup.uninstallScript(uid: 502)
+        let syntax = try Tool.run("/bin/sh", ["-n", "-c", script])
+        XCTAssertEqual(syntax.status, 0, syntax.output)
+        XCTAssertTrue(script.contains("VO_SESSION"))
+        XCTAssertTrue(script.contains("VO_OTHER_USER"))
+        XCTAssertFalse(script.contains("sudo"))
+        XCTAssertFalse(script.contains("pmset"))
     }
 
-    func testInstallerRejectsInvalidConfiguration() {
-        let hash = String(repeating: "e0", count: 20)
-        for config in [ServiceSetup(uid: 0, clientHash: hash, serviceHash: hash, embeddedPath: "/tmp/example"),
-                       ServiceSetup(uid: 502, clientHash: "", serviceHash: hash, embeddedPath: "/tmp/example"),
-                       ServiceSetup(uid: 502, clientHash: hash, serviceHash: hash, embeddedPath: "relative"),
-                       ServiceSetup(uid: 502, clientHash: hash, serviceHash: hash, embeddedPath: "/tmp/\nexample")] {
-            XCTAssertThrowsError(try config.installScript())
-        }
+    func testLocalHostHandlesFirstStartAndStopWithoutXPC() async {
+        let r = Rig()
+        let host = ServiceHost(user: 0, engine: r.engine, queue: DispatchQueue(label: "VoyagerTests.local"), records: [])
+        let started = await host.submit(.begin(minutes: 0, threshold: 20, takeOver: false))
+        XCTAssertEqual(started.mode, .active)
+        XCTAssertEqual(started.minutes, 0)
+        XCTAssertNil(started.endsAt)
+        let timer = await host.submit(.changeDuration(minutes: 15))
+        XCTAssertEqual(timer.minutes, 15)
+        let stopped = await host.submit(.stop)
+        XCTAssertEqual(stopped.mode, .normal)
+        XCTAssertEqual(r.writes, [true, false])
     }
 
     private func processHash() throws -> String {
@@ -1737,7 +1731,7 @@ final class SessionTests: XCTestCase {
     func testSignedXPCRoundTripAndBatteryStop() throws {
         let r = Rig()
         r.power = Battery(onBattery: true, percent: 25)
-        let host = ServiceHost(user: getuid(), engine: r.engine)
+        let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
         let pin = Voyager.requirement(try processHash())
         let listener = NSXPCListener.anonymous()
         listener.setConnectionCodeSigningRequirement(pin)
@@ -1797,7 +1791,7 @@ final class SessionTests: XCTestCase {
 
     func testUnmatchedClientIsRejectedBeforeCommand() throws {
         let r = Rig()
-        let host = ServiceHost(user: getuid(), engine: r.engine)
+        let host = ServiceHost(user: getuid(), engine: r.engine, records: [])
         let listener = NSXPCListener.anonymous()
         listener.setConnectionCodeSigningRequirement(Voyager.requirement(String(repeating: "0", count: 40)))
         listener.delegate = host

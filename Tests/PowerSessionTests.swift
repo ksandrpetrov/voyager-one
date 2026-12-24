@@ -221,6 +221,55 @@ final class PowerSessionTests: XCTestCase {
         XCTAssertEqual(try read(), "0")
     }
 
+    func testFirstOpenLidSessionWithoutAServiceOrRootJournal() throws {
+        let lock = directory.appendingPathComponent("user.lock")
+        let first = IdleSleepLease(record: record, userLock: lock)
+        let other = IdleSleepLease(record: record, userLock: lock)
+        try first.acquire()
+        defer { try? first.release() }
+        XCTAssertTrue(first.held)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: record.path))
+        XCTAssertEqual(SessionRecord.status(at: lock), .running)
+        XCTAssertThrowsError(try other.acquire())
+        var prompted = false
+        let full = PowerLease(record: record, userLock: lock) { _ in
+            prompted = true
+            return ("/usr/bin/false", [])
+        }
+        XCTAssertThrowsError(try full.start(takeOver: false))
+        XCTAssertThrowsError(try full.allowExternalSleep())
+        XCTAssertFalse(prompted)
+        try first.release()
+        try other.acquire()
+        try other.release()
+        XCTAssertEqual(SessionRecord.status(at: lock), .idle)
+        XCTAssertEqual(try read(), "0")
+    }
+
+    func testLocalSessionDoesNotIgnoreAnExistingSystemLock() throws {
+        let lock = directory.appendingPathComponent("user.lock")
+        try Data().write(to: record)
+        let legacy = IdleSleepLease(record: record)
+        try legacy.acquire()
+        defer { try? legacy.release() }
+        XCTAssertThrowsError(try IdleSleepLease(record: record, userLock: lock).acquire())
+        XCTAssertEqual(SessionRecord.status(at: lock), .idle)
+    }
+
+    func testDirectAuthorizationUsesSystemDialogAndNoDaemon() throws {
+        for program in [PowerAuthorization.session(pid: getpid(), token: UUID(), takeOver: false),
+                        PowerAuthorization.release] {
+            let (path, args) = PowerAuthorization.interactive(program)
+            XCTAssertEqual(path, "/usr/bin/osascript")
+            XCTAssertEqual(args.first, "-e")
+            XCTAssertTrue(args[1].contains("with administrator privileges"))
+            XCTAssertEqual(args[2], program)
+            XCTAssertFalse(program.contains("launchctl"))
+            XCTAssertFalse(program.contains("PrivilegedHelperTools"))
+            XCTAssertEqual(try Tool.run("/bin/sh", ["-n", "-c", program]).status, 0)
+        }
+    }
+
     func testOpenLidCannotBypassTheInstallerOrAnotherSessionLock() throws {
         let hold = IdleSleepLease(record: record)
         XCTAssertThrowsError(try hold.acquire())
@@ -263,16 +312,12 @@ final class PowerSessionTests: XCTestCase {
         XCTAssertEqual(try read(), "0")
     }
 
-    func testInstallerRollbackAndRemovalInTemporaryDirectory() throws {
+    func testLegacyRemovalInTemporaryDirectory() throws {
         // Run only as the current user. Redirect every service path into a
         // private fixture before parsing the shell program. No system jobs.
         let root = directory.path
-        let client = String(repeating: "1d", count: 20)
         let binary = directory.appendingPathComponent("bin")
         let plist = directory.appendingPathComponent("job.plist")
-        let source = directory.appendingPathComponent("New Helper")
-        let setup = ServiceSetup(uid: getuid(), clientHash: client, serviceHash: client,
-                                 embeddedPath: source.path)
         func run(_ script: String, fail: Bool = false) throws -> ProcessResult {
             let local = script
                 .replacingOccurrences(of: Voyager.executable, with: binary.path)
@@ -281,13 +326,9 @@ final class PowerSessionTests: XCTestCase {
                 .replacingOccurrences(of: SessionRecord.url.path, with: record.path)
                 .replacingOccurrences(of: "/Library/PrivilegedHelperTools", with: root)
                 .replacingOccurrences(of: "/Library/LaunchDaemons", with: root)
-                .replacingOccurrences(of: "/private/var/tmp/", with: root + "/")
                 .replacingOccurrences(of: "/bin/launchctl", with: "mock_launch")
                 .replacingOccurrences(of: "/usr/bin/stat -f %u", with: "mock_owner")
                 .replacingOccurrences(of: "/usr/bin/plutil -extract ProgramArguments.0 raw -o -", with: "mock_path")
-                .replacingOccurrences(of: "/usr/bin/codesign", with: "/usr/bin/true")
-                .replacingOccurrences(of: "/usr/sbin/chown", with: "/usr/bin/true")
-                .replacingOccurrences(of: "-o root -g wheel ", with: "")
             let blocked = ["/Library/", "/private/var/db/", "/bin/launchctl", "osascript", "/usr/bin/pmset"]
             guard !blocked.contains(where: local.contains) else {
                 throw VoyagerError("Unexpected system path in installer fixture.")
@@ -296,7 +337,7 @@ final class PowerSessionTests: XCTestCase {
             mock_owner() { echo 0; }
             mock_path() { echo "$bin"; }
             mock_launch() {
-              if [ "$1" = bootstrap ] && [ "\(fail ? "yes" : "no")" = yes ] && [ "$(/bin/cat "$bin")" = bad ]; then
+              if [ "$1" = bootout ] && [ "\(fail ? "yes" : "no")" = yes ]; then
                 return 32
               fi
               return 0
@@ -304,31 +345,18 @@ final class PowerSessionTests: XCTestCase {
             """
             return try Tool.run("/bin/sh", ["-c", stubs + "\n" + local])
         }
-        try "good".write(to: source, atomically: true, encoding: .utf8)
-        // A browser download marks even the helper inside the approved app.
-        let quarantine = "com.apple.quarantine"
-        let mark = try Tool.run("/usr/bin/xattr", ["-w", quarantine, "00c1;00000000;Test;", source.path])
-        XCTAssertEqual(mark.status, 0, mark.output)
-        let install = try setup.installScript()
-        let result = try run(install)
-        XCTAssertEqual(result.status, 0, result.output)
-        XCTAssertTrue(try Tool.run("/usr/bin/xattr", [source.path]).output.contains(quarantine))
-        let attributes = try Tool.run("/usr/bin/xattr", [binary.path])
-        XCTAssertEqual(attributes.status, 0, attributes.output)
-        XCTAssertFalse(attributes.output.contains(quarantine), attributes.output)
-        XCTAssertEqual(try Data(contentsOf: binary), try Data(contentsOf: source))
-        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: binary.path))
-        let original = try Data(contentsOf: plist)
-        try "bad".write(to: source, atomically: true, encoding: .utf8)
-        XCTAssertNotEqual(try run(install, fail: true).status, 0)
-        XCTAssertEqual(try String(contentsOf: binary, encoding: .utf8), "good")
-        XCTAssertEqual(try Data(contentsOf: plist), original)
+        try "old".write(to: binary, atomically: true, encoding: .utf8)
+        let job: [String: Any] = ["Label": Voyager.service, "ProgramArguments": [binary.path, String(getuid())]]
+        let original = try PropertyListSerialization.data(fromPropertyList: job, format: .xml, options: 0)
+        try original.write(to: plist)
         let removal = ServiceSetup.uninstallScript(uid: getuid())
+        XCTAssertNotEqual(try run(removal, fail: true).status, 0)
+        XCTAssertEqual(try String(contentsOf: binary, encoding: .utf8), "old")
+        XCTAssertEqual(try Data(contentsOf: plist), original)
         let active = session()
         try active.start(takeOver: false)
         defer { try? active.finish() }
         XCTAssertTrue(try run(removal).output.contains("VO_SESSION"))
-        XCTAssertTrue(try run(install).output.contains("VO_SESSION"))
         XCTAssertEqual(try read(), "1")
         try active.finish()
         XCTAssertTrue(try run(ServiceSetup.uninstallScript(uid: getuid() + 1)).output.contains("VO_OTHER_USER"))

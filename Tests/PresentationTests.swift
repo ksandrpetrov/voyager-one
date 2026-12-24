@@ -301,7 +301,7 @@ final class PresentationTests: XCTestCase {
             XCTAssertNil(SessionPresentation(state: Snapshot(mode: mode)).pendingPreset(for: start))
         }
         let idle = SessionPresentation(state: Snapshot(mode: .normal))
-        let others: [SessionActivity?] = [nil, .install, .update, .remove, .verifyService, .request(.threshold(20)),
+        let others: [SessionActivity?] = [nil, .remove, .request(.threshold(20)),
             .request(.status), .request(.stop), .request(.allowExternalSleep),
             .request(.begin(minutes: 0, threshold: 20, takeOver: true))]
         for action in others { XCTAssertNil(idle.pendingPreset(for: action)) }
@@ -387,7 +387,7 @@ final class PresentationTests: XCTestCase {
     }
 
     func testServiceAndSessionActionsHaveDistinctProgressDescriptions() {
-        let actions: [SessionActivity] = [.install, .update, .remove, .verifyService, .request(.stop),
+        let actions: [SessionActivity] = [.remove, .request(.stop),
             .request(.begin(minutes: 0, threshold: 30, takeOver: true)),
             .request(.begin(minutes: 0, threshold: 30, takeOver: false)),
             .request(.allowExternalSleep), .request(.threshold(30)), .request(.status)]
