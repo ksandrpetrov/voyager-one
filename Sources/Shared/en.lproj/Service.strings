@@ -71,3 +71,6 @@
 "Состояние изменилось. Проверьте режим сна." = "The status changed. Check sleep mode.";
 "Сработала защита батареи." = "Battery limit reached.";
 "Таймер завершён." = "Timer ended.";
+"Не удалось изменить режим сна. Проверьте права администратора и настройки питания." = "Couldn’t change sleep mode. Check administrator permissions and power settings.";
+"Не удалось снять запрет сна при бездействии. Voyager One повторит попытку." = "Couldn’t allow idle sleep. Voyager One will try again.";
+"macOS пока не подтвердила снятие запрета сна. Voyager One повторит попытку." = "macOS hasn’t confirmed that sleep is allowed again. Voyager One will retry.";
