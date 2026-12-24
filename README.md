@@ -1,14 +1,12 @@
-# Voyager One
+# Voyager One [![Последний релиз](https://img.shields.io/github/v/release/ksandrpetrov/voyager-one?label=%D0%9F%D0%BE%D1%81%D0%BB%D0%B5%D0%B4%D0%BD%D0%B8%D0%B9%20%D1%80%D0%B5%D0%BB%D0%B8%D0%B7&color=0969da)](https://github.com/ksandrpetrov/voyager-one/releases/latest)
 
-Voyager One не даёт Mac уснуть, пока на нём работает ИИ-агент. Например, можно попросить Codex исправить ошибку и прогнать тесты, включить таймер на час и закрыть MacBook.
+Voyager One не даёт Mac уснуть, пока работает ИИ-агент. Например, можно попросить Codex исправить ошибку и прогнать тесты, поставить таймер на час и закрыть крышку MacBook.
 
-**[Скачать Voyager One для Mac (.zip)](https://github.com/ksandrpetrov/voyager-one/releases/latest/download/Voyager-One-Mac.zip)** · [Все версии](https://github.com/ksandrpetrov/voyager-one/releases)
+**[Скачать последнюю версию для Mac (ZIP)](https://github.com/ksandrpetrov/voyager-one/releases/latest/download/Voyager-One-Mac.zip)** · [Установка](#установка) · [Все версии](https://github.com/ksandrpetrov/voyager-one/releases)
 
-macOS 15 и новее · Apple Silicon и Intel
+macOS 15 и новее · Apple Silicon и Intel · Русский и английский
 
-Начиная с версии **1.0.5** Voyager One поддерживает русский и английский языки. По умолчанию приложение следует настройкам macOS. Выбрать язык вручную можно в **Настройки → Интерфейс → Язык** (⌘,).
-
-**English** · Starting with version 1.0.5, Voyager One follows your macOS language preferences. Press **⌘,** and choose **Settings → Interface → Language** to switch languages. In Russian, look for **Язык** and choose **English**.
+В **[Voyager One 1.0.6 (сборка 8)](https://github.com/ksandrpetrov/voyager-one/releases/tag/v1.0.6)** исправили ошибку «Служба недоступна» при запуске первого сеанса. Отдельная системная служба больше не нужна.
 
 <p align="center">
   <picture>
@@ -19,9 +17,9 @@ macOS 15 и новее · Apple Silicon и Intel
 
 ## Установка
 
-**В версии 1.0.6 отдельная служба больше не нужна.** Если раньше появлялось «Служба недоступна», завершите старую версию через ⌘Q, замените приложение в «Программах» и откройте его заново. Если в настройках есть кнопка **«Удалить старую службу…»**, её можно использовать для очистки Mac. Новые сеансы работают и без этого шага.
-
 Если браузер не распаковал ZIP, дважды нажмите на архив в «Загрузках». Перетащите **Voyager One** в папку **«Программы»** и откройте его оттуда. Если появилось окно приложения, переходите к [выбору режима](#как-оставить-агента-работать).
+
+**При обновлении** сначала завершите сеанс и выйдите из старой версии через ⌘Q. Замените приложение в «Программах» и откройте его заново. Если в настройках есть кнопка **«Удалить старую службу…»**, с её помощью можно удалить прежнюю службу. Этот шаг необязателен.
 
 ### Если macOS не может проверить разработчика
 
@@ -35,6 +33,12 @@ macOS 15 и новее · Apple Silicon и Intel
 Кнопка доступна примерно час. Если её нет, попробуйте открыть приложение ещё раз. [Инструкция Apple](https://support.apple.com/ru-ru/guide/mac-help/mh40616/mac)
 
 Если macOS сообщает, что файл повреждён или навредит компьютеру, **не открывайте его**. [Что означают предупреждения macOS](https://support.apple.com/ru-ru/102445)
+
+### Язык интерфейса
+
+По умолчанию Voyager One использует язык macOS. Чтобы выбрать русский или английский вручную, нажмите **⌘,** и откройте **«Интерфейс» → «Язык»**.
+
+**English** · Press **⌘,** to open Settings, then choose **Interface → Language → English**. If the app is in Russian, choose **Интерфейс → Язык → English**.
 
 ## Как оставить агента работать
 
