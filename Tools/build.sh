@@ -25,15 +25,14 @@ case "$#:${1-}" in
 esac
 
 verify_voyager_bundle() {
-    helper="$1/Contents/Helpers/VoyagerOneService"
-    test -x "$helper"
+    test ! -e "$1/Contents/Helpers/VoyagerOneService"
     test -x "$1/Contents/MacOS/$name"
     test -s "$1/Contents/Resources/VoyagerOne.icns"
     for table in ru.lproj/Localizable en.lproj/Localizable en.lproj/Service; do
         plutil -lint -s "$1/Contents/Resources/$table.strings"
     done
     if [ "$destination" = "generic/platform=macOS" ]; then
-        for binary in "$1/Contents/MacOS/$name" "$helper"; do
+        for binary in "$1/Contents/MacOS/$name"; do
             architectures="$(/usr/bin/lipo -archs "$binary")"
             for arch in arm64 x86_64; do
                 case " $architectures " in
@@ -45,7 +44,7 @@ verify_voyager_bundle() {
     fi
     if [ "${out##*/}" = Unsigned ]; then
         test ! -e "$1/Contents/_CodeSignature"
-        for binary in "$1/Contents/MacOS/$name" "$helper"; do
+        for binary in "$1/Contents/MacOS/$name"; do
             for arch in $(/usr/bin/lipo -archs "$binary"); do
                 diagnostic="$(LC_ALL=C codesign -d --architecture "$arch" "$binary" 2>&1 || true)"
                 case "$diagnostic" in
@@ -55,7 +54,6 @@ verify_voyager_bundle() {
             done
         done
     else
-        codesign --verify --strict -R '=identifier "com.voyagerone.mac.service"' "$helper"
         codesign --verify --deep --strict -R '=identifier "com.voyagerone.mac"' "$1"
     fi
 }
