@@ -45,64 +45,53 @@ final class DisplayObserver: NSObject, DisplayProtocol {
     }
 }
 
-@MainActor
-private final class PendingReply {
-    var continuation: CheckedContinuation<Snapshot, Error>?
-    init(_ continuation: CheckedContinuation<Snapshot, Error>) { self.continuation = continuation }
-    func finish(_ result: Result<Snapshot, Error>) {
-        continuation?.resume(with: result)
-        continuation = nil
+private final class LocalPower: PowerSystem {
+    let lease = PowerLease(userLock: SessionRecord.userLock, authorizationTimeout: 180,
+                           invocation: PowerAuthorization.interactive)
+    func sleepDisabled() throws -> Bool { try MacPower.disabled() }
+    func battery() -> Battery { MacPower.battery() }
+    func lidClosed() -> Bool? { MacPower.lidClosed() }
+
+    func allowExternalSleep() throws { try lease.allowExternalSleep() }
+
+    func sleepNow() throws {
+        let result: ProcessResult
+        do { result = try Tool.run("/usr/bin/pmset", ["sleepnow"]) }
+        catch { throw VoyagerError("Не удалось подтвердить запрос на переход в сон.") }
+        guard result.status == 0 else { throw VoyagerError("macOS отклонила запрос на переход в сон.") }
     }
 }
 
 @MainActor
 final class SessionController {
-    private var connection: NSXPCConnection?
-    private let displays = DisplayObserver()
+    private let host: ServiceHost
+    private var activity: NSObjectProtocol?
+
+    init() {
+        let power = LocalPower()
+        let engine = SessionEngine(system: power, journal: power.lease,
+                                   idle: IdleSleepLease(userLock: SessionRecord.userLock), clock: Monotonic.now)
+        host = ServiceHost(user: 0, engine: engine, displays: DisplayObserver(),
+                           queue: DispatchQueue(label: "com.voyagerone.mac.session", qos: .userInitiated),
+                           records: [SessionRecord.url, SessionRecord.userLock])
+    }
 
     func close() {
-        connection?.invalidate()
-        connection = nil
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
     }
 
-    private func connect() throws -> NSXPCConnection {
-        if let connection { return connection }
-        let configuration = try Installer.setup()
-        let channel = NSXPCConnection(machServiceName: Voyager.service, options: .privileged)
-        channel.remoteObjectInterface = NSXPCInterface(with: ServiceProtocol.self)
-        channel.exportedInterface = NSXPCInterface(with: DisplayProtocol.self)
-        channel.exportedObject = displays
-        channel.setCodeSigningRequirement(Voyager.requirement(configuration.serviceHash))
-        channel.invalidationHandler = { [weak self, weak channel] in
-            Task { @MainActor in
-                if self?.connection === channel { self?.connection = nil }
+    func request(_ command: Command) async -> Snapshot {
+        let state = await host.submit(command)
+        if state.needsStopBeforeQuit {
+            if activity == nil {
+                // Keep timer and battery checks responsive with the window closed.
+                activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                                  reason: "Voyager One session")
             }
+        } else {
+            close()
         }
-        channel.activate()
-        connection = channel
-        return channel
-    }
-
-    func request(_ command: Command) async throws -> Snapshot {
-        let channel = try connect()
-        let data = try JSONEncoder().encode(command)
-        return try await withCheckedThrowingContinuation { continuation in
-            let pending = PendingReply(continuation)
-            let failed = VoyagerError("Служба недоступна. Проверьте её в настройках Voyager One.")
-            guard let proxy = channel.remoteObjectProxyWithErrorHandler({ _ in
-                Task { @MainActor in pending.finish(.failure(failed)) }
-            }) as? ServiceProtocol else { pending.finish(.failure(failed)); return }
-            proxy.request(data) { response in
-                Task { @MainActor in
-                    pending.finish(Result { try JSONDecoder().decode(Snapshot.self, from: response) })
-                }
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self, weak channel] in
-                guard pending.continuation != nil else { return }
-                // Only the model knows whether a timed-out status read is still current.
-                if command != .status, self?.connection === channel { self?.close() }
-                pending.finish(.failure(failed))
-            }
-        }
+        return state
     }
 }

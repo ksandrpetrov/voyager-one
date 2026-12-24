@@ -115,32 +115,19 @@ final class VoyagerModel: ObservableObject {
     }
 
     @Published private(set) var state = Snapshot()
-    @Published private(set) var installation = Installation.missing
-    // Installing the files and getting an answer over XPC are separate outcomes.
-    enum SetupResult {
-        case installed, updated
-
-        var title: String { tr(self == .installed ? "service.installed" : "service.updated") }
-
-        var advice: String {
-            title + tr("service.checkLogin")
-        }
-    }
-    private(set) var setupAwaitingReply: SetupResult?
+    @Published private(set) var installation = Installation.ready
+    @Published private(set) var hasLegacyService = false
     @Published private(set) var activity: SessionActivity?
     var working: Bool { activity != nil }
     @Published private(set) var terminating = false
     @Published private(set) var awaitingTimerResult = false
     enum RetryState: Equatable { case idle, checking, failed(Date) }
     @Published private(set) var retryState = RetryState.idle
-    // The same button retries three different operations. A failed manual
-    // power read says nothing about a subsequent connection attempt.
-    private enum RetryIssue { case power, connection, restoration }
+    private enum RetryIssue { case power, restoration }
     private var retryIssue: RetryIssue? {
         switch state.mode {
         case .unknown: return .power
         case .recovering: return .restoration
-        case .normal, .external: return installation == .unreachable ? .connection : nil
         default: return nil
         }
     }
@@ -163,7 +150,6 @@ final class VoyagerModel: ObservableObject {
     // The power reading can change while the user is still dragging.
     @Published private var batteryAtEditStart: Battery?
     private var preferredThreshold: Int
-    // A replacement XPC connection doesn't inherit the previous client's notices.
     private var interruption: String?
     var interruptedSessionNotice: String? { interruption.map(L10n.diagnostic) }
     // Keep our timer through restoration. Only a confirmed expiry can enable Repeat.
@@ -206,112 +192,29 @@ final class VoyagerModel: ObservableObject {
         case transfer(threshold: Int)
         case release
         case remove(mode: Mode)
-        case install(next: Command?, update: Bool)
         var id: String { title }
         var destructive: Bool {
-            switch self {
-            case .remove, .release, .install(.allowExternalSleep, _): return true
-            default: return false
-            }
+            if case .transfer = self { return false }
+            return true
         }
         var title: String {
             switch self {
             case .transfer: return tr("confirm.transfer")
             case .release: return tr("confirm.allow")
             case .remove: return tr("confirm.remove")
-            case .install(let next, let update):
-                let operation = update ? tr("confirm.update") : tr("confirm.install")
-                switch next {
-                case .begin(_, _, true): return operation + tr("confirm.thenTransfer")
-                case .begin(0, _, false): return operation + tr("confirm.thenDisable")
-                case .beginOpenLid(0, _): return operation + tr("confirm.thenStart")
-                case .begin(_, _, false), .beginOpenLid: return operation + tr("confirm.thenTime")
-                case .allowExternalSleep: return operation + tr("confirm.thenAllow")
-                default: return operation + "?"
-                }
             }
         }
-        private static func transferDetail(threshold: Int) -> String {
-            tr("confirm.transferDetail") +
-            tr("confirm.cutoff", threshold)
-        }
-
-        /// The summary is tied to the command the person chose, even if a reading changes.
-        struct Setup {
-            struct Session {
-                let minutes: Int
-                let threshold: Int
-
-                var spoken: String {
-                    let duration = minutes == 0 ? tr("session.untimed") : tr("setup.timer") + SessionPresentation.duration(minutes)
-                    return tr("setup.summary", duration, threshold)
-                }
-            }
-
-            let session: Session?
-            let permissions = tr("setup.permissions")
-            let removal = tr("setup.removal")
-        }
-
-        var setup: Setup? {
-            guard case .install(let next, _) = self else { return nil }
-            if let start = next?.start {
-                return Setup(session: .init(minutes: start.minutes, threshold: start.threshold))
-            }
-            return Setup(session: nil)
-        }
-
-        func introduction(for presentation: SessionPresentation) -> String {
-            switch self {
-            case .install(nil, let update) where presentation.state.mode == .external:
-                let operation = update ? tr("setup.updating") : tr("setup.installing")
-                return presentation.externalStatus + tr("setup.external", operation)
-            case .transfer, .release, .install(.begin(_, _, true), _), .install(.allowExternalSleep, _):
-                return presentation.externalStatus + ". " + message
-            default: return message
-            }
-        }
-
         func detail(for presentation: SessionPresentation) -> String {
-            fullText(introduction(for: presentation))
+            if case .remove = self { return detail }
+            return presentation.externalStatus + ". " + detail
         }
-
-        var detail: String { fullText(message) }
-
-        private func fullText(_ introduction: String) -> String {
-            guard let setup else { return introduction }
-            return [introduction, setup.session?.spoken, setup.permissions, setup.removal]
-                .compactMap { $0 }.joined(separator: "\n")
-        }
-
-        private var message: String {
+        var detail: String {
             switch self {
-            case .transfer(let threshold):
-                return Self.transferDetail(threshold: threshold)
-            case .release:
-                return tr("confirm.allowDetail")
-            case .remove(let mode):
-                if mode == .external {
-                    return tr("confirm.removeExternal")
-                }
-                if mode == .unknown {
-                    return tr("confirm.removeUnknown")
-                }
-                return tr("confirm.removeDetail")
-            case .install(let next, let update):
-                switch next {
-                case .begin(_, _, true):
-                    return tr("confirm.takeOverDetail")
-                case .begin:
-                    return tr("confirm.startClosed")
-                case .beginOpenLid:
-                    return tr("confirm.startOpen")
-                case .allowExternalSleep:
-                    return tr("confirm.releaseDetail")
-                default:
-                    let operation = update ? tr("setup.update") : tr("setup.install")
-                    return tr("setup.confirm", operation)
-                }
+            case .transfer(let level): return tr("confirm.transferDetail") + tr("confirm.cutoff", level)
+            case .release: return tr("confirm.allowDetail")
+            case .remove(.external): return tr("confirm.removeExternal")
+            case .remove(.unknown): return tr("confirm.removeUnknown")
+            case .remove: return tr("confirm.removeDetail")
             }
         }
         var button: String {
@@ -319,12 +222,6 @@ final class VoyagerModel: ObservableObject {
             case .transfer: return tr("action.transfer")
             case .release: return tr("action.allow")
             case .remove: return tr("action.remove")
-            case .install(let next, let update):
-                let verb = update ? tr("action.update") : tr("action.install")
-                if next == .allowExternalSleep { return verb + tr("action.thenAllow") }
-                if case .begin(_, _, true) = next { return verb + tr("action.thenTransfer") }
-                if next?.start != nil { return verb + tr("action.thenStart") }
-                return verb
             }
         }
     }
@@ -346,14 +243,14 @@ final class VoyagerModel: ObservableObject {
 
     #if VOYAGER_PREVIEWS
     init(preview: Snapshot, working: Bool, installation: Installation = .ready, retryState: RetryState = .idle,
-         activity: SessionActivity? = nil, setupAwaitingReply: SetupResult? = nil) {
+         activity: SessionActivity? = nil, hasLegacyService: Bool = false) {
         preferences = nil
         language = L10n.language == .russian ? .russian : .english
         resolvedLanguage = L10n.language
         visibility = AppVisibility()
         preferredThreshold = Voyager.defaultLevel
         self.installation = installation
-        self.setupAwaitingReply = setupAwaitingReply
+        self.hasLegacyService = hasLegacyService
         state = preview
         self.activity = activity ?? (working ? .request(.status) : nil)
         self.retryState = retryState
@@ -384,8 +281,6 @@ final class VoyagerModel: ObservableObject {
 
     func receive(_ snapshot: Snapshot, installation installed: Installation, for command: Command = .status) {
         let previousIssue = retryIssue
-        // A reply, a removed/replaced helper or a new owner ends this setup attempt.
-        if installed != .unreachable { setupAwaitingReply = nil }
         // A restriction can disappear and be replaced before the user answers.
         // A matching final reading alone doesn't identify the original restriction.
         if confirmation != nil, installation != installed || !state.sameSleepContext(as: snapshot) {
@@ -411,27 +306,11 @@ final class VoyagerModel: ObservableObject {
                 retryState = .idle
             }
         }
-        // A local .external reading has already passed SessionRecord.annotate:
-        // the lock is free. Let the user recover an interrupted session explicitly.
-        var current = snapshot
-        if state.needsStopBeforeQuit && installed != .ready &&
-            (snapshot.mode == .unknown || snapshot.mode == .otherClient) {
-            current = Snapshot(mode: .recovering, battery: snapshot.battery,
-                               error: "Нет связи со службой. Проверяем, восстановлен ли сон.")
-        }
-        // A locked journal during disconnect can still be our own lease. Only
-        // replace its result when another owner or a specific outcome is known.
+        let current = snapshot
         if current.held || current.message != nil || installed == .otherUser {
             interruption = nil
-        } else if managed && command != .stop {
-            // Losing the channel also ends our lease during a timer or threshold change.
-            if installed == .unreachable {
-                interruption = "Сеанс прерван при потере связи со службой."
-            } else if command == .status, installed != .ready || current.mode == .normal {
-                interruption = "Сеанс прерван."
-            } else if case .changeDuration = command, current.mode == .normal {
-                interruption = "Сеанс прерван."
-            }
+        } else if managed && current.mode == .normal && command != .stop {
+            interruption = "Сеанс прерван."
         }
         // A drag that began on a running session must not become a change to
         // the next session's preference if the service finishes it mid-gesture.
@@ -480,6 +359,7 @@ final class VoyagerModel: ObservableObject {
             do { result.mode = try MacPower.disabled() ? .external : .normal }
             catch { result.error = error.localizedDescription }
             SessionRecord.annotate(&result)
+            SessionRecord.annotate(&result, at: SessionRecord.userLock)
             return result
         }.value
     }
@@ -497,26 +377,16 @@ final class VoyagerModel: ObservableObject {
                 if readingRevision == current {
                     readingRevision = nil
                     if retryState == .checking { retryState = .idle }
-                    if revision == current, activity == .verifyService { activity = nil }
                 }
             }
-            var installed = await Task.detached { Installer.state() }.value
+            let snapshot = await controller.request(.status)
             guard current == revision else { return }
-            let snapshot: Snapshot
-            if installed == .ready {
-                do { snapshot = try await controller.request(.status) }
-                catch {
-                    // A newer command may already own this connection or its replacement.
-                    guard current == revision else { return }
-                    controller.close()
-                    installed = .unreachable
-                    snapshot = await Self.localState(error.localizedDescription)
-                }
-            } else {
-                controller.close()
-                snapshot = await Self.localState()
-            }
-            guard current == revision else { return }
+            let owner = Installer.legacyOwner()
+            hasLegacyService = owner == getuid()
+            // Always let a running session stop, even if an older installation
+            // changes ownership while it is active.
+            let installed: Installation = owner != nil && owner != getuid() && !snapshot.needsStopBeforeQuit
+                ? .otherUser : .ready
             lastCheck = Monotonic.now()
             receive(snapshot, installation: installed)
         }
@@ -525,8 +395,7 @@ final class VoyagerModel: ObservableObject {
     var presentation: SessionPresentation { SessionPresentation(state: state) }
     var hasDialog: Bool { confirmation != nil || alertMessage != nil }
     var canChange: Bool {
-        !working && !terminating && !hasDialog && !awaitingTimerResult && installation != .otherUser &&
-            installation != .unreachable && presentation.canControl
+        !working && !terminating && !hasDialog && !awaitingTimerResult && installation == .ready && presentation.canControl
     }
     // The slider previews a choice. The dashboard, session menu and restarts
     // must use the level last reported by the running session.
@@ -631,8 +500,7 @@ final class VoyagerModel: ObservableObject {
         if terminating { return tr("activity.quit") }
         if let activity { return pendingPreset?.title ?? activity.title }
         if awaitingTimerResult { return tr("activity.check") }
-        if installation == .unreachable && state.mode == .external { return tr("menu.disconnected") }
-        if installation == .otherUser || installation == .unreachable { return installation.label }
+        if installation == .otherUser { return installation.label }
         switch state.mode {
         case .normal, .active:
             if presentation.sessionHasError { return tr("activity.check") }
@@ -641,7 +509,6 @@ final class VoyagerModel: ObservableObject {
             if state.battery.low(at: sessionThreshold), let charge = state.battery.percent {
                 return tr("menu.battery", charge, sessionThreshold)
             }
-            if let hint = setupHint(compact: true) { return hint }
             return managed ? presentation.menuDescription(at: .now) : presentation.headline
         case .otherClient: return tr("menu.other")
         case .external: return presentation.externalStatus
@@ -649,14 +516,8 @@ final class VoyagerModel: ObservableObject {
         }
     }
 
-    /// Opening a confirmation doesn't start a session. Use the same wording in
-    /// the menu, button help and VoiceOver, including before the first launch.
     func startLabel(for minutes: Int) -> String {
-        let action = presentation.actionLabel(for: minutes)
-        switch installation {
-        case .missing, .needsUpdate: return action + "…"
-        default: return action
-        }
+        presentation.actionLabel(for: minutes)
     }
 
     /// Share the same time labels between the window and the popover. While
@@ -669,7 +530,7 @@ final class VoyagerModel: ObservableObject {
         return presentation.presetEnd(for: minutes, at: now)
     }
 
-    /// A first launch needs confirmation. Only preview a timer that can start now.
+    /// Only preview a timer that can start now.
     func menuTimer(for minutes: Int, at now: Date) -> SessionPresentation.MenuTimer? {
         guard installation == .ready, canChoose(minutes),
               let timer = presentation.menuTimer(for: minutes, at: now) else { return nil }
@@ -677,14 +538,6 @@ final class VoyagerModel: ObservableObject {
             return .init(label: SessionPresentation.repeatLabel(minutes), end: timer.end, current: nil)
         }
         return timer
-    }
-
-    func setupHint(compact: Bool = false) -> String? {
-        switch installation {
-        case .missing: return compact ? tr("setup.afterInstall") : tr("setup.afterInstallDetail")
-        case .needsUpdate: return compact ? tr("setup.afterUpdate") : tr("setup.afterUpdateDetail")
-        default: return nil
-        }
     }
 
     /// An event describes the last session. A block explains why a new one can't start.
@@ -699,7 +552,6 @@ final class VoyagerModel: ObservableObject {
 
     var notice: Notice? {
         guard state.mode != .unknown, state.mode != .recovering else { return nil }
-        if installation == .unreachable && (state.mode == .normal || state.mode == .external) { return nil }
         let block = installation != .otherUser && (state.mode == .normal || state.mode == .external)
             ? startProblem : nil
         let error = state.displayError
@@ -733,33 +585,7 @@ final class VoyagerModel: ObservableObject {
 
     func requestRelease() {
         guard canChange, state.mode == .external else { return }
-        if installation == .ready { confirmation = .release }
-        else { prepareInstall(.allowExternalSleep) }
-    }
-
-    var suggestsServiceUpdate: Bool {
-        if case .failed = retryState { return retryIssue == .connection && !working && setupAwaitingReply == nil }
-        return false
-    }
-
-    var connectionTitle: String {
-        // The panorama already identifies an interrupted external session.
-        if state.mode == .normal && interruptedSessionNotice != nil {
-            return tr("connection.interruptedTitle")
-        }
-        return installation.label
-    }
-
-    var connectionHint: String {
-        if let sessionActivity { return sessionActivity.title }
-        if let setupAwaitingReply { return setupAwaitingReply.advice }
-        return suggestsServiceUpdate ? tr("connection.updateHint") : tr("connection.retry")
-    }
-
-    var connectionDetail: String {
-        // This line appears below the service status in Settings.
-        let interrupted = interruptedSessionNotice == nil ? "" : tr("connection.interruptedPrefix")
-        return interrupted + (suggestsServiceUpdate ? tr("connection.update") : connectionHint)
+        confirmation = .release
     }
 
     func retryCheck() {
@@ -784,14 +610,12 @@ final class VoyagerModel: ObservableObject {
         let command: Command = lidBehavior == .allowSleep
             ? .beginOpenLid(minutes: minutes, threshold: sessionThreshold)
             : .begin(minutes: minutes, threshold: sessionThreshold, takeOver: false)
-        if installation == .ready { perform(command) }
-        else { prepareInstall(command) }
+        perform(command)
     }
 
     func takeOver() {
         guard canStart, state.mode == .external else { return }
-        if installation == .ready { confirmation = .transfer(threshold: threshold) }
-        else { prepareInstall(.begin(minutes: 0, threshold: threshold, takeOver: true)) }
+        confirmation = .transfer(threshold: threshold)
     }
 
     static let thresholdOptions = SessionPresentation.thresholdOptions
@@ -924,7 +748,7 @@ final class VoyagerModel: ObservableObject {
     // available recovery action without silently issuing that command.
     var recoveryLink: RecoveryLink? {
         guard !terminating, !working, installation != .otherUser else { return nil }
-        if state.interruptedSession, installation != .unreachable {
+        if state.interruptedSession {
             return RecoveryLink(message: presentation.externalStatus + tr("service.allowHint"),
                                 title: tr("action.mainWindow"))
         }
@@ -957,29 +781,16 @@ final class VoyagerModel: ObservableObject {
         case .active:
             // The battery section already explains which reading is unavailable.
             if state.battery.incomplete, let error = state.displayError { return error }
-            return tr("service.endFirst")
-        case .normal where installation == .ready:
-            return presentation.sleepWarning ?? interruptedSessionNotice ?? installation.detail
-        case .normal where installation == .unreachable:
-            return connectionDetail
-        case .normal where interruptedSessionNotice != nil:
-            let action = installation == .missing ? tr("service.installVerb") : tr("service.updateVerb")
-            return tr("service.restart", action)
+            return hasLegacyService ? tr("service.endFirst") : installation.detail
+        case .normal:
+            let cause = presentation.completion == nil ? state.displayMessage : nil
+            return presentation.sleepWarning ?? cause ?? interruptedSessionNotice ?? installation.detail
         case .external:
             let status = presentation.externalStatus + ". "
-            if installation == .unreachable {
-                if let setupAwaitingReply { return status + setupAwaitingReply.advice }
-                return status + tr("service.reconnect")
-            }
-            switch installation {
-            case .missing: return status + tr("service.installExternal")
-            case .needsUpdate: return status + tr("service.updateExternal")
-            default: return status + tr("service.removeExternal")
-            }
+            return status + (hasLegacyService ? tr("service.removeExternal") : tr("external.quit"))
         case .unknown: return tr("activity.check")
         case .otherClient: return tr("service.other")
         case .recovering: return tr("service.wait")
-        default: return installation.detail
         }
     }
 
@@ -1060,15 +871,8 @@ final class VoyagerModel: ObservableObject {
             state.mode != .otherClient && (state.mode != .unknown || state.error != nil)
     }
 
-    private func prepareInstall(_ next: Command?) {
-        guard canConfigure, installation != .ready else { return }
-        confirmation = .install(next: next, update: installation.offersUpdate)
-    }
-
-    func install() { prepareInstall(nil) }
-
     func requestRemoval() {
-        guard canConfigure, installation == .ready || installation.offersUpdate else { return }
+        guard canConfigure, hasLegacyService else { return }
         confirmation = .remove(mode: state.mode)
     }
 
@@ -1109,99 +913,36 @@ final class VoyagerModel: ObservableObject {
             } else {
                 perform(.allowExternalSleep)
             }
-        case .install(let next, let update):
-            guard (update ? installation.offersUpdate : installation == .missing),
-                  installation != .unreachable || next == nil else {
-                if installation == .ready, state.mode == .normal, next?.start?.takeOver == false {
-                    alertMessage = AlertMessage(tr("error.alreadyInstalled"), tr("error.noSession"))
-                } else if installation != .ready || next != nil { changedConfirmation() }
-                return
-            }
-            if let next, let start = next.start {
-                guard start.lid == lidBehavior else { changedConfirmation(); return }
-                if !start.takeOver && state.mode == .external {
-                    if start.lid == .allowSleep { changedConfirmation(); return }
-                    alertMessage = AlertMessage(tr("error.external"), tr("error.takeOver"))
-                    return
-                }
-                guard state.mode == (start.takeOver ? .external : .normal) else { changedConfirmation(); return }
-                if let problem = state.battery.startProblem(at: start.threshold) {
-                    alertMessage = AlertMessage(for: next, detail: problem)
-                    return
-                }
-            }
-            if next == .allowExternalSleep && state.mode != .external { changedConfirmation(); return }
-            guard !confirmationInvalidated else { changedConfirmation(); return }
-            configure(install: true, next: next)
         case .remove(let mode):
-            guard installation != .missing else { return }
-            guard !confirmationInvalidated, state.mode == mode else {
-                alertMessage = Self.configurationChanged(install: false)
+            guard hasLegacyService, !confirmationInvalidated, state.mode == mode else {
+                alertMessage = Self.removalChanged
                 return
             }
-            configure(install: false, next: nil)
+            removeLegacyService()
         }
     }
 
-    private static func configurationChanged(install: Bool) -> AlertMessage {
-        AlertMessage(install ? tr("error.setupCancelled") : tr("error.notRemoved"),
-                     tr("error.settingsChanged"))
+    private static var removalChanged: AlertMessage {
+        AlertMessage(tr("error.notRemoved"), tr("error.settingsChanged"))
     }
 
-    // The last poll may predate the change, even for an immediately accepted sheet.
-    // Recheck before asking macOS for authorization. An unreachable service is
-    // installed and matches the build, but did not answer the last XPC request.
-    private func configurationProblem(install: Bool, next: Command?) async -> AlertMessage? {
-        let expected = installation == .unreachable ? Installation.ready : installation
-        let current = await Task.detached { Installer.state() }.value
-        if current == expected, install, next == nil { return nil }
-        let local = await Self.localState()
-        if current == .otherUser { return AlertMessage(current.label, Self.ownerDetail(for: local)) }
-        guard current == expected, state.sameSleepContext(as: local) else {
-            return Self.configurationChanged(install: install)
-        }
-        if let next, let start = next.start, let problem = local.battery.startProblem(at: start.threshold) {
-            return AlertMessage(for: next, detail: problem)
-        }
-        return nil
-    }
-
-    private func configure(install: Bool, next: Command?) {
-        let updating = installation.offersUpdate
-        activity = install ? (updating ? .update : .install) : .remove
+    private func removeLegacyService() {
+        activity = .remove
         revision += 1
-        controller.close()
         Task {
-            if let problem = await configurationProblem(install: install, next: next) {
-                finishOperation(problem)
+            let local = await Self.localState()
+            guard state.sameSleepContext(as: local), Installer.legacyOwner() == getuid() else {
+                finishOperation(Self.removalChanged)
                 return
             }
             var failure: AlertMessage?
             do {
-                try await Task.detached { try Installer.authorize(install: install) }.value
-                if installation == .unreachable, state.mode == .normal || state.mode == .external {
-                    // This error belonged to the old connection, not the new service.
-                    state.error = nil
-                }
-                setupAwaitingReply = install ? (updating ? .updated : .installed) : nil
-                retryState = .idle
-                installation = install ? .ready : .missing
-                if install, next == nil, !terminating {
-                    activity = .verifyService
-                    readStatus()
-                    return
-                }
-                // Don't start a new session after Quit. An explicit request
-                // to allow sleep still needs to finish.
-                if install, let next, !terminating || next == .allowExternalSleep {
-                    activity = .request(next)
-                    failure = await apply(next)
-                }
+                try await Task.detached { try Installer.remove() }.value
+                hasLegacyService = false
             } catch is CancellationError {
-                // Cancelling the system prompt is a normal way out, not an error.
+                // The user dismissed the system dialog.
             } catch {
-                let verb = install ? (installation.offersUpdate ? tr("error.updateVerb") : tr("error.installVerb")) : tr("error.removeVerb")
-                failure = AlertMessage(tr("error.service", verb), error.localizedDescription)
+                failure = AlertMessage(tr("error.service", tr("error.removeVerb")), error.localizedDescription)
             }
             finishOperation(failure)
         }
@@ -1247,55 +988,49 @@ final class VoyagerModel: ObservableObject {
         default: break
         }
         let previousMinutes = presentation.selectedMinutes
-        do {
-            let snapshot = try await controller.request(command)
-            receive(snapshot, installation: .ready, for: command)
-            if snapshot.mode != .recovering, let problem = snapshot.commandError(for: command) {
-                // A failed edit doesn't block Quit if the service has already
-                // confirmed that our session ended and sleep is allowed.
-                if terminating, previousMinutes != nil, snapshot.mode == .normal { return nil }
-                var detail = L10n.diagnostic(problem)
-                if case .threshold = command, snapshot.mode == .normal {
-                    if let reason = snapshot.message, Snapshot.AutomaticStop(rawValue: reason) != nil {
-                        detail = L10n.diagnostic(reason)
-                    }
-                    detail += "\n\n" + retainedThresholdDetail
-                } else if case .changeLidBehavior = command, snapshot.mode == .normal {
-                    detail = L10n.diagnostic(snapshot.message ?? problem) + tr("error.keptMode")
-                } else if case .changeDuration = command, snapshot.mode == .normal {
-                    let advice = presentation.startAdvice(at: sessionThreshold)
-                        ?? tr("error.chooseAgain")
-                    detail = L10n.diagnostic(snapshot.message ?? problem) + " " + advice
-                } else if case .changeDuration = command, snapshot.mode == .active {
-                    if let end = snapshot.endsAt, end > .now {
-                        detail += tr("error.timerContinues")
-                    } else if snapshot.minutes == 0 {
-                        detail += tr("error.sessionContinues")
-                    }
-                }
-                return AlertMessage(for: command, detail: detail, previousMinutes: previousMinutes)
-            }
+        let snapshot = await controller.request(command)
+        if snapshot.error == PowerAuthorization.cancelled, snapshot.mode != .recovering {
+            var current = snapshot
+            current.error = nil
+            receive(current, installation: .ready, for: command)
             return nil
-        } catch {
-            // Losing the channel releases its lease. Do not display the old timer
-            // as still running while a fresh status request is outstanding.
-            controller.close()
-            let problem = error.localizedDescription
-            receive(Snapshot(battery: state.battery, error: problem), installation: .unreachable, for: command)
+        }
+        receive(snapshot, installation: .ready, for: command)
+        if snapshot.mode != .recovering, let problem = snapshot.commandError(for: command) {
+            // A failed edit doesn't block Quit if the service has already
+            // confirmed that our session ended and sleep is allowed.
+            if terminating, previousMinutes != nil, snapshot.mode == .normal { return nil }
             var detail = L10n.diagnostic(problem)
-            if previousMinutes != nil {
-                detail += tr("error.connectionLost")
+            if case .threshold = command, snapshot.mode == .normal {
+                if let reason = snapshot.message, Snapshot.AutomaticStop(rawValue: reason) != nil {
+                    detail = L10n.diagnostic(reason)
+                }
+                detail += "\n\n" + retainedThresholdDetail
+            } else if case .changeLidBehavior = command, snapshot.mode == .normal {
+                detail = L10n.diagnostic(snapshot.message ?? problem) + tr("error.keptMode")
+            } else if case .changeDuration = command, snapshot.mode == .normal {
+                let advice = presentation.startAdvice(at: sessionThreshold)
+                    ?? tr("error.chooseAgain")
+                detail = L10n.diagnostic(snapshot.message ?? problem) + " " + advice
+            } else if case .changeDuration = command, snapshot.mode == .active {
+                if let end = snapshot.endsAt, end > .now {
+                    detail += tr("error.timerContinues")
+                } else if snapshot.minutes == 0 {
+                    detail += tr("error.sessionContinues")
+                }
             }
-            if case .threshold = command { detail += "\n\n" + retainedThresholdDetail }
             return AlertMessage(for: command, detail: detail, previousMinutes: previousMinutes)
         }
+        return nil
     }
 
     private func perform(_ command: Command) {
         guard !working, !terminating, installation == .ready else { return }
         activity = .request(command)
         revision += 1
+        #if !VOYAGER_PREVIEWS
         Task { finishOperation(await apply(command)) }
+        #endif
     }
 
     private func finishOperation(_ failure: AlertMessage?) {
@@ -1315,15 +1050,13 @@ final class VoyagerModel: ObservableObject {
             NSApp.reply(toApplicationShouldTerminate: false)
         }
         if let failure { alertMessage = failure }
-        if state.mode != .recovering || installation == .unreachable { refresh() }
+        if state.mode != .recovering { refresh() }
     }
 
     func shouldQuit() -> NSApplication.TerminateReply {
         if terminating { return .terminateLater }
         terminating = true
-        // A post-install status read owns no session. Don't wait for its timeout on quit.
-        // Other operations (including a manual stop) will reply once.
-        if working && activity != .verifyService { return .terminateLater }
+        if working { return .terminateLater }
         guard state.needsStopBeforeQuit else {
             revision += 1
             controller.close()
@@ -1338,24 +1071,14 @@ final class VoyagerModel: ObservableObject {
         activity = .request(.stop)
         revision += 1
         Task {
-            let stopped: Snapshot
-            let installed: Installation
-            do {
-                stopped = try await controller.request(.stop)
-                installed = .ready
-            } catch {
-                controller.close()
-                installed = .unreachable
-                stopped = Snapshot(mode: .recovering, battery: state.battery,
-                                   error: "Нет связи со службой. Не удалось подтвердить восстановление сна.")
-            }
-            receive(stopped, installation: installed, for: .stop)
+            let stopped = await controller.request(.stop)
+            receive(stopped, installation: .ready, for: .stop)
             activity = nil
             guard terminating else {
                 if stopped.mode != .recovering {
                     alertMessage = stopped.error.map { AlertMessage(for: .stop, detail: $0) }
                 }
-                if stopped.mode != .recovering || installed == .unreachable { refresh() }
+                if stopped.mode != .recovering { refresh() }
                 return
             }
             guard stopped.error != nil || stopped.needsStopBeforeQuit else {

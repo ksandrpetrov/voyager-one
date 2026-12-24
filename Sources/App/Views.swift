@@ -320,8 +320,7 @@ private struct PowerLine: View {
                 PowerReading(presentation: model.presentation, colors: colors,
                              warning: model.protectionWarning != nil ||
                                  (model.showsThreshold && model.state.battery.low(at: model.sessionThreshold)),
-                             showMissingCharge: model.installation == .unreachable ||
-                                 model.state.mode == .unknown || model.state.mode == .recovering)
+                             showMissingCharge: model.state.mode == .unknown || model.state.mode == .recovering)
                     .font(.body)
                     // Keep the reading on one line before fitting the Settings label.
                     .layoutPriority(compact ? 0 : 1)
@@ -353,7 +352,7 @@ private struct PowerLine: View {
                 .buttonStyle(.borderless)
                 .keyboardAction(settings, tabStop: !model.presentation.readingSleepMode)
                 .modifier(SettingsFocus(colors: colors, outset: 4))
-                .foregroundStyle(model.suggestsServiceUpdate ? colors.accent : colors.secondary)
+                .foregroundStyle(colors.secondary)
                 .accessibilityLabel(tr("settings.title")).help(tr("settings.shortcut"))
             }
         }
@@ -487,7 +486,7 @@ struct Dashboard: View {
                     VStack(spacing: 0) {
                         PanelAction(title: tr("action.openWindow"), icon: "macwindow", key: "1", colors: colors, action: openWindow)
                         PanelAction(title: tr("action.settings"), icon: "gearshape", key: ",", colors: colors,
-                                    suggested: model.suggestsServiceUpdate, action: settings)
+                                    action: settings)
                         Divider().padding(.vertical, 4)
                         PanelAction(title: model.panelQuitTitle, icon: "power", key: "Q", colors: colors) {
                             NSApp.terminate(nil)
@@ -518,45 +517,6 @@ private struct MenuBarPreview: View {
             }
         }
         .font(.body.monospacedDigit())
-    }
-}
-
-struct ServiceSetupDetails: View {
-    let setup: VoyagerModel.Confirmation.Setup
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    private var colors: Palette { Palette(scheme, contrast) }
-
-    private func row(_ title: String, symbol: String, value: String) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: symbol).frame(width: 16).foregroundStyle(colors.secondary)
-                .accessibilityHidden(true)
-            Text(title)
-            Spacer(minLength: 10)
-            Text(value).fontWeight(.semibold).monospacedDigit()
-        }
-        .font(.body)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            if let session = setup.session {
-                VStack(spacing: 9) {
-                    row(tr("timer.duration"), symbol: session.minutes == 0 ? "infinity" : "timer",
-                        value: SessionPresentation.duration(session.minutes))
-                    row(tr("power.battery"), symbol: "shield", value: tr("setup.battery", session.threshold))
-                }
-                .accessibilityRepresentation { Text(session.spoken) }
-                Divider()
-            }
-            Text(setup.permissions)
-            Text(setup.removal).foregroundStyle(colors.secondary)
-        }
-        .font(.callout)
-        .frame(width: 288, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, 6)
     }
 }
 
@@ -949,15 +909,7 @@ struct SettingsView: View {
                     Text(model.installation.label)
                     Spacer()
                     if model.sessionActivity != nil { ProgressView().controlSize(.small).accessibilityHidden(true) }
-                    if model.installation == .unreachable, model.setupAwaitingReply != nil {
-                        Button(tr("action.updatePrompt"), action: model.install)
-                            .keyboardAction(model.install)
-                    } else if model.installation == .missing || model.installation.offersUpdate {
-                        Button(model.installation == .missing ? tr("action.installPrompt") : tr("action.updatePrompt"), action: model.install)
-                            .buttonStyle(.borderedProminent).tint(colors.fill)
-                            .keyboardAction(model.install)
-                    }
-                    if model.installation == .ready || model.installation.offersUpdate {
+                    if model.hasLegacyService {
                         Button(tr("action.removePrompt"), role: .destructive, action: model.requestRemoval)
                             .keyboardAction(model.requestRemoval)
                     }

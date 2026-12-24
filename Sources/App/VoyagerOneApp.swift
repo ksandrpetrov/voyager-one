@@ -273,18 +273,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private func confirm(_ action: VoyagerModel.Confirmation) {
         let inSettings: Bool
         switch action {
-        case .remove, .install(nil, _): inSettings = true
+        case .remove: inSettings = true
         default: inSettings = false
         }
         let alert = NSAlert()
         alert.alertStyle = action.destructive ? .warning : .informational
         alert.messageText = action.title
-        alert.informativeText = action.introduction(for: model.presentation)
-        if let setup = action.setup {
-            let summary = NSHostingView(rootView: ServiceSetupDetails(setup: setup))
-            summary.setFrameSize(summary.fittingSize)
-            alert.accessoryView = summary
-        }
+        alert.informativeText = action.detail(for: model.presentation)
         let proceed = alert.addButton(withTitle: action.button)
         let cancel = alert.addButton(withTitle: tr("action.cancel"))
         cancel.keyEquivalent = "\u{1b}"
@@ -511,7 +506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 menu.addItem(.separator())
             }
         } else {
-            if commands.durationTitle == nil || model.setupHint() != nil || model.presentation.completion != nil {
+            if commands.durationTitle == nil || model.presentation.completion != nil {
                 menu.addItem(.sectionHeader(title: model.sessionMenuHeading))
             }
             if let action = commands.durationTitle { addDockDurations(to: menu, action: action) }

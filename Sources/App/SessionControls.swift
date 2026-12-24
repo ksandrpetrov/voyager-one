@@ -221,12 +221,6 @@ private struct TimerChoices: View {
         return model.notice?.block ?? model.notice?.error ?? model.startProblem
     }
 
-    private var setupNotice: String? {
-        guard model.state.mode == .normal, model.startProblem == nil,
-              !model.working, !model.terminating else { return nil }
-        return model.setupHint(compact: true)
-    }
-
     private var heading: String {
         guard canPreview else { return tr("timer.sessionDuration") }
         switch model.presentation.selectedMinutes {
@@ -386,7 +380,7 @@ private struct TimerChoices: View {
     }
 
     private func hint(for minutes: Int, at now: Date) -> String {
-        guard canPreview else { return disabledReason ?? model.setupHint() ?? "" }
+        guard canPreview else { return disabledReason ?? "" }
         if minutes == 0 {
             return model.presentation.deadline == nil ? "" : tr("timer.clearHint")
         }
@@ -512,7 +506,6 @@ private struct TimerChoices: View {
         let keyboard = if case .keyboard = target { true } else { false }
         let mixed = if case .both = candidate { true } else { false }
         let keepsHeading = shortcut == nil && reduction == nil && !mixed
-        let notice = pending == nil ? setupNotice : nil
         return VStack(alignment: .leading, spacing: smallHeading ? 3 : compact ? 4 : 6) {
             HStack(spacing: mixed && compact ? 3 : 6) {
                 if let pending {
@@ -523,22 +516,11 @@ private struct TimerChoices: View {
                 } else if let reduction {
                     ThresholdReductionRow(reduction: reduction, colors: colors, apply: model.applyThresholdReduction)
                         .font(compact ? .callout : .body)
-                } else if notice != nil {
-                    if case .unlimited = candidate { Text(tr("timer.none")) }
-                    else { Text(compact ? tr("timer.duration") : tr("timer.choose")) }
                 } else if keepsHeading || candidate == nil {
                     Text(heading)
                 }
                 if keepsHeading { Spacer(minLength: 0) }
-                if let notice {
-                    HStack(spacing: 6) {
-                        if !compact { Image(systemName: "lock").accessibilityHidden(true) }
-                        Text(notice)
-                    }
-                    .foregroundStyle(colors.secondary)
-                    .font(.callout)
-                    .fixedSize(horizontal: false, vertical: true)
-                } else if let candidate {
+                if let candidate {
                     previewLabel(candidate, keyboard: keyboard, at: now)
                         .monospacedDigit()
                         .foregroundStyle(colors.secondary)
@@ -734,7 +716,6 @@ struct SessionControls: View {
 
     private var switchHint: String {
         guard model.canToggle else { return model.pendingPreset?.title ?? subtitle }
-        if let setup = model.setupHint() { return setup + ". " + subtitle + "." }
         if model.state.held {
             let action = model.presentation.sessionHasError
                 ? tr("switch.checkHint")
@@ -882,11 +863,6 @@ struct SessionControls: View {
                     StatusLine(text: error, symbol: "exclamationmark.triangle", color: colors.warning)
                 } else {
                     Text(tr("external.quit"))
-                    if model.installation == .missing {
-                        Text(tr("external.install")).foregroundStyle(colors.secondary)
-                    } else if model.installation == .needsUpdate {
-                        Text(tr("external.update")).foregroundStyle(colors.secondary)
-                    }
                 }
             }
             .font(compact ? .callout : .body)
@@ -968,8 +944,6 @@ struct SessionControls: View {
 
     @ViewBuilder var body: some View {
         switch model.state.mode {
-        case .normal where model.installation == .unreachable, .external where model.installation == .unreachable:
-            retry(model.connectionHint, title: model.connectionTitle)
         case .normal where model.installation == .otherUser, .external where model.installation == .otherUser:
             VStack(alignment: .leading, spacing: 7) {
                 Text(model.installation.label).font(.headline)
@@ -999,8 +973,6 @@ struct SessionControls: View {
                     .allowsHitTesting(false)
             }
         case .normal, .active:
-            // A press that promised an installation or update must never turn
-            // into a direct start if another copy sets up the service mid-click.
             sessionOptions
                 .id(model.installation)
         }
