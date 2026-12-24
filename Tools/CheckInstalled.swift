@@ -78,10 +78,15 @@ enum CheckInstalled {
         }
     }
 
+    static func sessionStatus() -> SessionRecord.Status {
+        let system = SessionRecord.status()
+        return system == .idle ? SessionRecord.status(at: SessionRecord.userLock) : system
+    }
+
     static func verifyRunning(_ label: String) throws -> Bool {
         let full = try MacPower.disabled()
         let idle = try idleAssertion()
-        guard SessionRecord.status() == .running, full != idle else {
+        guard sessionStatus() == .running, full != idle else {
             throw CheckFailure("\(label) — expected one sleep mechanism and the session lock.")
         }
         try verify(full, label + (full ? " (both lid positions)" : " (open lid only)"))
@@ -107,7 +112,7 @@ enum CheckInstalled {
         print("Testing \(bundle.path), PID \(running.processIdentifier)")
         if mode == nil || mode == "--observe" {
             let current = try MacPower.disabled()
-            let status = SessionRecord.status()
+            let status = sessionStatus()
             try verify(current, "Session \(status)")
             print("Lid closed: \(String(describing: MacPower.lidClosed())), on battery: \(String(describing: MacPower.battery().onBattery))")
             let running = status == .running
@@ -133,22 +138,17 @@ enum CheckInstalled {
         guard MacPower.lidClosed() == false, MacPower.battery().onBattery == false else {
             throw CheckFailure("Live check requires AC power and an open lid.")
         }
-        guard FileManager.default.isExecutableFile(atPath: Voyager.executable),
-              let data = try? Data(contentsOf: URL(fileURLWithPath: Voyager.plist)),
-              let job = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let arguments = job["ProgramArguments"] as? [String],
-              arguments.count == 3, arguments[0] == Voyager.executable, arguments[1] == String(getuid()),
-              Voyager.validHash(arguments[2]) else {
-            throw CheckFailure("Live check requires the Voyager One service for this user. No changes made.")
+        guard !FileManager.default.fileExists(atPath: bundle.appendingPathComponent("Contents/Helpers/VoyagerOneService").path) else {
+            throw CheckFailure("Open the standalone version of Voyager One. No changes made.")
         }
         guard wait(5, for: { toggle(app, on: false) != nil }), let initial = toggle(app, on: false) else {
             throw CheckFailure("No enabled off switch. No changes made.")
         }
         try verify(false, "Before")
-        guard SessionRecord.status() == .idle else { throw CheckFailure("Existing session. No changes made.") }
+        guard sessionStatus() == .idle else { throw CheckFailure("Existing session. No changes made.") }
         let started = Monotonic.now()
         try click(initial)
-        print("AXPress — Keep Awake. An installed matching service should not prompt for a password.")
+        print("AXPress — Keep Awake. Confirm in macOS if you selected closed-lid mode.")
         fflush(stdout)
         var stopped = false
         defer {
@@ -189,7 +189,7 @@ enum CheckInstalled {
                 && (try? MacPower.disabled()) == false
         }) else { throw CheckFailure("The initial sleep setting was not restored.") }
         try verify(false, "Restored")
-        guard wait(3, for: { SessionRecord.status() == .idle }) else { throw CheckFailure("Session still locked.") }
+        guard wait(3, for: { sessionStatus() == .idle }) else { throw CheckFailure("Session still locked.") }
         guard try !idleAssertion() else { throw CheckFailure("Idle assertion still active.") }
         stopped = true
     }

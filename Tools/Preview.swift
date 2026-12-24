@@ -134,10 +134,8 @@ enum Preview {
         unverified.error = "Не удалось прочитать настройки питания."
         model.receive(unverified, installation: .ready)
         precondition(model.settingsSleepTitle == fallback)
-        for installation in [Installation.otherUser, .unreachable, .missing, .needsUpdate] {
-            model.receive(idle, installation: installation)
-            precondition(model.settingsSleepTitle == fallback)
-        }
+        model.receive(idle, installation: .otherUser)
+        precondition(model.settingsSleepTitle == fallback)
         for mode in [Mode.otherClient, .external, .unknown, .recovering] {
             model.receive(Snapshot(mode: mode, battery: battery), installation: .ready)
             precondition(model.settingsSleepTitle == fallback)
@@ -194,9 +192,8 @@ enum Preview {
         model.language = .system
         model.refreshLanguage(preferredLanguages: ["en-US"])
         precondition(model.resolvedLanguage == .english && model.repeatMinutes == 30)
-        let install = VoyagerModel.Confirmation.install(next: .beginOpenLid(minutes: 15, threshold: 25), update: false)
-        precondition(install.title == "Install the service and start the timer?")
-        precondition(install.button == "Install and Start" && install.detail.contains("15 min") && install.detail.contains("25%"))
+        precondition(Installation.ready.label == "Runs without a service")
+        precondition(Installation.ready.detail.contains("password"))
         precondition(VoyagerModel(defaults: defaults).language == .system)
         print("Language selection, persistence, system changes and uninterrupted session verified")
     }
@@ -209,7 +206,7 @@ enum Preview {
         let idle = Snapshot(mode: .normal, battery: battery)
         let model = VoyagerModel(defaults: defaults)
         model.language = .russian
-        model.receive(idle, installation: .missing)
+        model.receive(idle, installation: .ready)
         precondition(model.lidBehavior == .keepAwake)
         let original = model.menuContext
         model.chooseLidBehavior(.allowSleep, from: original)
@@ -218,12 +215,13 @@ enum Preview {
         model.choose(30, from: original)
         precondition(!model.hasDialog, "A stale press must not start a different lid mode")
         for minutes in Voyager.presets {
-            model.choose(minutes)
-            precondition(model.confirmation == .install(next: .beginOpenLid(minutes: minutes, threshold: 20), update: false))
-            precondition(model.confirmation?.detail.contains("Закрытие крышки разрешит сон") == true)
-            model.chooseLidBehavior(.keepAwake, from: model.menuContext)
-            precondition(model.lidBehavior == .allowSleep)
-            model.confirmation = nil
+            let choice = VoyagerModel(preview: idle, working: false)
+            choice.chooseLidBehavior(.allowSleep, from: choice.menuContext)
+            choice.choose(minutes)
+            precondition(choice.activity == .request(.beginOpenLid(minutes: minutes, threshold: 20)))
+            precondition(choice.confirmation == nil && !choice.canToggle)
+            choice.chooseLidBehavior(.keepAwake, from: choice.menuContext)
+            precondition(choice.lidBehavior == .allowSleep)
         }
         model.receive(Snapshot(mode: .external, battery: battery), installation: .ready)
         precondition(!model.canStart && model.quickCommands.externalActions == [.release])
@@ -296,14 +294,6 @@ enum Preview {
         for minutes in Voyager.presets where minutes > 0 {
             precondition(model.presetEnd(for: minutes, at: now) == SessionPresentation.projectedEnd(for: minutes, at: now))
         }
-        model.receive(idle, installation: .needsUpdate)
-        precondition(model.presetEnd(for: 15, at: now) == nil)
-        precondition(model.menuTimer(for: 15, at: .now) == nil && model.startLabel(for: 15).hasSuffix("…"))
-        model.receive(idle, installation: .missing)
-        precondition(model.menuContext != startContext, "Opening a setup prompt and starting directly are distinct actions")
-        precondition(model.presetEnd(for: 15, at: now) == nil)
-        precondition(model.menuTimer(for: 15, at: .now) == nil)
-        precondition(model.sessionMenuTitle.contains("установки") && model.startLabel(for: 15).hasSuffix("…"))
         model.receive(Snapshot(mode: .normal, battery: Battery(onBattery: true, percent: 18)), installation: .ready)
         precondition(!model.canChooseDuration && model.sessionMenuTitle.contains("18%") && model.sessionMenuTitle.contains("20%"))
         precondition(model.presetEnd(for: 15, at: now) == nil)
@@ -322,10 +312,8 @@ enum Preview {
         model.receive(restored, installation: .ready)
         precondition(blocked != model.quickCommands && blocked.heading == model.quickCommands.heading,
                      "Rebuild the menu if transfer eligibility changes while its title stays the same")
-        for unavailable in [Installation.otherUser, .unreachable] {
-            model.receive(interrupted, installation: unavailable)
-            precondition(model.quickCommands.externalActions.isEmpty)
-        }
+        model.receive(interrupted, installation: .otherUser)
+        precondition(model.quickCommands.externalActions.isEmpty)
         precondition(ready.externalActions.isEmpty)
         let timer = Snapshot(mode: .active, minutes: 15, endsAt: Date().addingTimeInterval(200), threshold: 20, battery: ac)
         model.receive(timer, installation: .ready)
@@ -406,8 +394,8 @@ enum Preview {
         precondition(external.confirmation == .release)
         precondition(external.confirmation?.detail(for: external.presentation).contains("вне Voyager") == true)
         let interrupted = Snapshot(mode: .external, battery: ac, message: "Предыдущий сеанс прерван.")
-        for setup in [Installation.ready, .missing, .needsUpdate] {
-            let recovery = VoyagerModel(preview: interrupted, working: false, installation: setup)
+        for legacy in [false, true] {
+            let recovery = VoyagerModel(preview: interrupted, working: false, hasLegacyService: legacy)
             recovery.chooseThreshold(30)
             precondition(recovery.sessionMenuTitle == recovery.presentation.menuDescription)
             for transfer in [true, false] {
@@ -422,58 +410,17 @@ enum Preview {
                 recovery.confirmation = nil
             }
         }
-        let fresh = VoyagerModel(preview: Snapshot(mode: .normal, battery: ac), working: false, installation: .missing)
-        precondition(fresh.startLabel(for: 15).hasSuffix("…") && fresh.setupHint() != nil)
-        precondition(!external.startLabel(for: 15).hasSuffix("…") && external.setupHint() == nil)
-        fresh.choose(15)
-        precondition(fresh.confirmation == .install(next: .begin(minutes: 15, threshold: 20, takeOver: false), update: false))
-        precondition(fresh.confirmation?.button == "Установить и запустить")
-        precondition(fresh.confirmation?.detail.contains("15 мин") == true)
-        precondition(fresh.confirmation?.detail.contains("20%") == true)
-        precondition(fresh.confirmation?.title.contains("таймер") == true)
-        fresh.confirmation = nil
-        precondition(!fresh.working && fresh.state.mode == .normal && fresh.installation == .missing)
-        fresh.install()
-        precondition(fresh.confirmation?.button == "Установить")
-        precondition(fresh.confirmation?.title.contains("таймер") == false)
-        precondition(fresh.confirmation?.detail.contains("без изменений") == true)
-        fresh.confirmation = nil
-        fresh.toggle()
-        precondition(fresh.confirmation?.detail.contains("без таймера") == true)
-        precondition(fresh.confirmation?.detail.contains("администратора") == true)
-        precondition(fresh.confirmation?.title.contains("отключить сон") == true)
-        for update in [false, true] {
+        for legacy in [false, true] {
             for minutes in Voyager.presets {
-                let start = VoyagerModel.Confirmation.install(
-                    next: .begin(minutes: minutes, threshold: 35, takeOver: false), update: update)
-                guard let session = start.setup?.session else { preconditionFailure("Missing setup summary") }
-                precondition(session.minutes == minutes && session.threshold == 35)
-                let expected = minutes == 0 ? "без таймера" : SessionPresentation.duration(minutes)
-                precondition(session.spoken.contains(expected) && session.spoken.contains("35%"))
-                precondition(start.detail.contains(session.spoken))
-                precondition(start.detail.contains("администратора") && start.detail.contains("Удалить"))
-                precondition(start.introduction(for: fresh.presentation).contains("закрытой крышкой"))
+                let fresh = VoyagerModel(preview: Snapshot(mode: .normal, battery: ac), working: false,
+                                         hasLegacyService: legacy)
+                precondition(fresh.canChoose(minutes))
+                fresh.choose(minutes)
+                precondition(fresh.confirmation == nil && fresh.working)
+                precondition(fresh.activity == .request(.begin(minutes: minutes, threshold: 20, takeOver: false)))
+                precondition(fresh.shouldQuit() == .terminateLater)
             }
-            let settings = VoyagerModel.Confirmation.install(next: nil, update: update)
-            precondition(settings.setup != nil && settings.setup?.session == nil)
-            precondition(settings.detail.contains("без изменений"))
-            let release = VoyagerModel.Confirmation.install(next: .allowExternalSleep, update: update)
-            precondition(release.destructive && release.setup?.session == nil)
-            precondition(release.detail.contains("другой программе"))
         }
-        let upgrade = VoyagerModel(preview: Snapshot(mode: .external, battery: ac), working: false, installation: .needsUpdate)
-        upgrade.takeOver()
-        precondition(upgrade.confirmation == .install(next: .begin(minutes: 0, threshold: 20, takeOver: true), update: true))
-        precondition(upgrade.confirmation?.detail.contains("без таймера") == true)
-        precondition(upgrade.confirmation?.detail.contains("20%") == true)
-        let pending = upgrade.confirmation
-        upgrade.requestRelease()
-        precondition(upgrade.confirmation == pending)
-        upgrade.confirmation = nil
-        upgrade.requestRelease()
-        precondition(upgrade.confirmation == .install(next: .allowExternalSleep, update: true))
-        precondition(upgrade.confirmation?.destructive == true)
-        precondition(upgrade.confirmation?.title.contains("разрешить сон") == true)
         let starting = VoyagerModel(preview: Snapshot(mode: .normal, battery: ac), working: true,
             activity: .request(.begin(minutes: 30, threshold: 20, takeOver: false)))
         precondition(starting.working && !starting.canStart && !starting.canToggle && !starting.canEditThreshold)
@@ -481,27 +428,19 @@ enum Preview {
         precondition(starting.serviceDetail.contains("30 мин"))
         let recovering = VoyagerModel(preview: Snapshot(mode: .recovering), working: false)
         precondition(!recovering.canConfigure)
-        print("First installation, cancellation, update, transfer, release and recovery controls verified")
+        print("Standalone first launch, legacy upgrade, transfer, release and recovery verified")
     }
 
     static func checkTransitions() {
         let ac = Battery(onBattery: false, percent: 9)
         let local = Snapshot(mode: .normal, battery: ac)
-        let model = VoyagerModel(preview: local, working: false, installation: .missing)
+        let model = VoyagerModel(preview: local, working: false, hasLegacyService: true)
         precondition(model.canToggle && model.canStart)
-        model.choose(15)
-        let prompt = model.confirmation!
-        model.confirmation = nil
         for battery in [Battery.unknown, Battery(onBattery: true), Battery(onBattery: true, percent: 20)] {
-            model.receive(Snapshot(mode: .normal, battery: battery), installation: .missing)
+            model.receive(Snapshot(mode: .normal, battery: battery), installation: .ready)
             model.toggle()
             model.choose(15)
             precondition(!model.canStart && !model.canToggle && model.confirmation == nil)
-            model.confirm(prompt)
-            precondition(model.alertMessage != nil && !model.working)
-            precondition(model.alertMessage?.title.contains("таймер") == true)
-            precondition(model.alertMessage?.detail == battery.startProblem(at: 20))
-            model.alertMessage = nil
             model.receive(Snapshot(mode: .external, battery: battery), installation: .ready)
             model.takeOver()
             precondition(model.confirmation == nil)
@@ -590,20 +529,16 @@ enum Preview {
                      "A selection from a finished session cannot edit the next session's preference")
         precondition(model.notice?.text == expired.message && model.notice?.warning == false)
         model.receive(Snapshot(mode: .external, battery: ac, message: "Предыдущий сеанс прерван.",
-                               error: "Нет связи."), installation: .needsUpdate)
+                               error: "Нет связи."), installation: .ready)
         precondition(model.notice?.text == "Нет связи. Предыдущий сеанс прерван.")
         model.receive(Snapshot(mode: .otherClient, threshold: 45, battery: ac), installation: .ready)
         precondition(!model.canToggle && model.threshold == 45)
         model.receive(local, installation: .ready)
         precondition(model.threshold == Voyager.defaultLevel)
         model.receive(Snapshot(mode: .active, battery: ac), installation: .ready)
-        for unavailable in [Mode.unknown, .otherClient] {
-            model.receive(Snapshot(mode: unavailable), installation: .needsUpdate)
-            precondition(model.state.mode == .recovering && !model.canConfigure)
-        }
-        model.receive(Snapshot(mode: .external, battery: ac), installation: .needsUpdate)
+        model.receive(Snapshot(mode: .external, battery: ac), installation: .ready)
         model.requestRelease()
-        precondition(model.confirmation == .install(next: .allowExternalSleep, update: true))
+        precondition(model.confirmation == .release)
         precondition(VoyagerModel.thresholdOptions == [10, 15, 20, 25, 30, 35, 40, 45, 50])
         precondition(!model.canEditThreshold && !model.canStart, "A pending confirmation locks the controls")
         model.chooseThreshold(40)
@@ -615,22 +550,20 @@ enum Preview {
         precondition(!model.canEditThreshold && model.threshold == 45)
         model.receive(local, installation: .otherUser)
         model.choose(15)
-        model.install()
+        model.requestRemoval()
         precondition(model.confirmation == nil && !model.canToggle && !model.canConfigure)
-        print("Battery checks, session ownership and interrupted service recovery verified")
+        print("Battery checks, session ownership and interrupted session recovery verified")
     }
 
     static func checkChangedConfirmations() {
         let battery = Battery(onBattery: false, percent: 56)
         let idle = Snapshot(mode: .normal, battery: battery)
         let external = Snapshot(mode: .external, battery: battery)
-        let timer = Command.begin(minutes: 120, threshold: 20, takeOver: false)
-        let prompt = VoyagerModel.Confirmation.install(next: timer, update: false)
         let checks: [(VoyagerModel.Confirmation, Snapshot, Installation)] = [
-            (prompt, idle, .ready), (prompt, external, .missing), (prompt, idle, .otherUser),
-            (.transfer(threshold: 20), idle, .ready), (.release, external, .needsUpdate),
+            (.release, idle, .ready), (.release, external, .otherUser),
+            (.transfer(threshold: 20), idle, .ready),
             (.remove(mode: .normal), Snapshot(mode: .otherClient, battery: battery), .ready),
-            (.install(next: .allowExternalSleep, update: true), idle, .needsUpdate)
+            (.remove(mode: .normal), idle, .ready)
         ]
         for (action, current, installation) in checks {
             let model = VoyagerModel(preview: current, working: false, installation: installation)
@@ -641,30 +574,31 @@ enum Preview {
         }
         // Keep the prompt open while the original restriction disappears. The
         // final state is identical, but the new restriction needs new consent.
-        for setup in [Installation.ready, .missing, .needsUpdate] {
+        for legacy in [false, true] {
             for transfer in [false, true] {
-                let model = VoyagerModel(preview: external, working: false, installation: setup)
+                let model = VoyagerModel(preview: external, working: false, hasLegacyService: legacy)
                 if transfer { model.takeOver() } else { model.requestRelease() }
                 let action = model.confirmation!
-                model.receive(idle, installation: setup)
-                model.receive(external, installation: setup)
+                model.receive(idle, installation: .ready)
+                model.receive(external, installation: .ready)
                 model.confirmation = nil
                 model.confirm(action)
                 precondition(!model.working && model.alertMessage != nil)
             }
         }
-        let removal = VoyagerModel(preview: external, working: false)
+        let removal = VoyagerModel(preview: external, working: false, hasLegacyService: true)
         removal.requestRemoval()
         let action = removal.confirmation!
         precondition(action.destructive && action.detail.contains("останется отключённым"))
         precondition(removal.serviceDetail.contains("не снимет запрет"))
-        removal.receive(external, installation: .needsUpdate)
+        removal.receive(idle, installation: .ready)
         removal.receive(external, installation: .ready)
         removal.confirmation = nil
         removal.confirm(action)
         precondition(!removal.working && removal.alertMessage?.title.contains("не удалена") == true)
-        let owner = VoyagerModel(preview: idle, working: false, installation: .missing)
-        owner.choose(120)
+        let owner = VoyagerModel(preview: external, working: false)
+        owner.requestRelease()
+        let prompt = owner.confirmation!
         owner.receive(Snapshot(mode: .external, battery: battery, message: "Предыдущий сеанс прерван."),
                       installation: .otherUser)
         owner.confirmation = nil
@@ -679,29 +613,15 @@ enum Preview {
 
     static func checkConnectionAndOwnership() {
         let battery = Battery(onBattery: true, percent: 21)
-        let lost = Snapshot(mode: .normal, battery: battery, error: "Нет связи со службой.")
-        let model = VoyagerModel(preview: lost, working: false, installation: .unreachable)
-        model.choose(15)
-        precondition(!model.canStart && !model.canToggle && model.confirmation == nil)
-        model.install()
-        precondition(model.confirmation == .install(next: nil, update: true))
-        model.confirmation = nil
+        let model = VoyagerModel(preview: Snapshot(), working: false)
         model.receive(Snapshot(mode: .normal, battery: battery), installation: .ready)
         precondition(model.canStart && model.canToggle && model.alertMessage == nil)
         let interrupted = Snapshot(mode: .external, battery: battery,
                                    message: "Предыдущий сеанс прерван. Выберите «Разрешить сон», чтобы снять запрет.")
-        for setup in [Installation.ready, .missing, .needsUpdate, .unreachable] {
-            model.receive(interrupted, installation: setup)
-            precondition(model.serviceDetail.contains("Сон отключён") && model.serviceDetail.contains("прерван"))
-            precondition(model.thresholdHelp.contains("не действует"))
-            precondition((model.recoveryLink != nil) == model.canChange)
-            if setup != .ready {
-                model.install()
-                let info = model.confirmation?.introduction(for: model.presentation)
-                precondition(info?.contains("не снимет запрет") == true && info?.contains("прерван") == true)
-                model.confirmation = nil
-            }
-        }
+        model.receive(interrupted, installation: .ready)
+        precondition(model.serviceDetail.contains("Сон отключён") && model.serviceDetail.contains("прерван"))
+        precondition(model.thresholdHelp.contains("не действует"))
+        precondition((model.recoveryLink != nil) == model.canChange)
         let failure = "Не удалось прочитать настройки питания."
         model.receive(Snapshot(battery: battery, error: failure), installation: .ready)
         precondition(model.recoveryLink?.message == failure && !model.canStart)
@@ -718,7 +638,7 @@ enum Preview {
         model.requestRelease()
         precondition(model.confirmation == .release)
         model.confirmation = nil
-        model.receive(Snapshot(mode: .otherClient, battery: battery), installation: .needsUpdate)
+        model.receive(Snapshot(mode: .otherClient, battery: battery), installation: .ready)
         precondition(!model.canConfigure && !model.showsThreshold && model.serviceDetail.contains("другой копии"))
         model.receive(Snapshot(mode: .otherClient, threshold: 40, battery: battery), installation: .ready)
         precondition(model.showsThreshold && !model.canEditThreshold && model.threshold == 40)
@@ -737,7 +657,7 @@ enum Preview {
                      "An unverified session can be stopped or protected, but not restarted")
         model.receive(Snapshot(mode: .active, threshold: 35, battery: warning.battery), installation: .ready)
         precondition(model.canStart && model.canToggle && model.canEditThreshold)
-        print("Service reconnection, interrupted session and ownership controls verified")
+        print("Interrupted session and ownership controls verified")
     }
 
     static func checkSessionInterruptions() {
@@ -755,13 +675,6 @@ enum Preview {
         precondition(model.canToggle && !model.canStart && model.canEditThreshold)
         model.receive(active, installation: .ready)
         precondition(model.notice == nil && model.canStart)
-        for mode in [Mode.unknown, .otherClient] {
-            model.receive(Snapshot(mode: mode, battery: battery), installation: .unreachable)
-            precondition(model.state.mode == .recovering && model.notice == nil && !model.canStart)
-        }
-        model.receive(normal, installation: .unreachable)
-        precondition(model.connectionDetail.contains("Сеанс прерван") && !model.canStart)
-        precondition(model.connectionTitle.contains("Сеанс прерван") && !model.suggestsServiceUpdate)
         model.receive(normal, installation: .ready)
         model.receive(normal, installation: .ready)
         precondition(model.notice?.event?.contains("Сеанс прерван") == true && model.canStart)
@@ -773,9 +686,9 @@ enum Preview {
         precondition(model.notice == nil, "A deliberate stop isn't a lost session")
         for command in [Command.threshold(30), .begin(minutes: 15, threshold: 25, takeOver: false)] {
             model.receive(active, installation: .ready)
-            model.receive(Snapshot(battery: battery, error: "Нет связи."), installation: .unreachable, for: command)
+            model.receive(Snapshot(mode: .recovering, battery: battery, message: "Сеанс прерван."), installation: .ready, for: command)
             precondition(model.state.mode == .recovering && !model.canStart && model.notice == nil)
-            model.receive(normal, installation: .ready)
+            model.receive(Snapshot(mode: .normal, battery: battery, message: "Сеанс прерван."), installation: .ready)
             precondition(model.notice?.event == model.serviceDetail && model.serviceDetail.contains("Сеанс прерван"))
             model.receive(active, installation: .ready)
             precondition(model.notice == nil && !model.serviceDetail.contains("прерван"))
@@ -801,7 +714,7 @@ enum Preview {
         let battery = Battery(onBattery: false, percent: 64)
         let scenarios: [(Mode, Installation)] = [
             (.normal, .ready), (.active, .ready), (.recovering, .ready),
-            (.external, .ready), (.normal, .missing), (.unknown, .needsUpdate)
+            (.external, .ready), (.normal, .otherUser), (.unknown, .ready)
         ]
         for (mode, installation) in scenarios {
             let model = VoyagerModel(preview: Snapshot(mode: mode, battery: battery),
@@ -816,72 +729,27 @@ enum Preview {
     static func checkRetryFeedback() {
         let battery = Battery(onBattery: false, percent: 64)
         let scenarios: [(Mode, Installation)] = [
-            (.unknown, .ready), (.unknown, .missing), (.recovering, .ready),
-            (.recovering, .unreachable), (.normal, .unreachable), (.external, .unreachable)
+            (.unknown, .ready), (.unknown, .otherUser), (.recovering, .ready)
         ]
         for (mode, installed) in scenarios {
             let failure = Snapshot(mode: mode, battery: battery, error: "Нет данных")
             let model = VoyagerModel(preview: failure, working: false, installation: installed, retryState: .checking)
             model.receive(failure, installation: installed)
             guard case .failed(let date) = model.retryState else { preconditionFailure("Missing retry feedback") }
-            let lostConnection = installed == .unreachable && (mode == .normal || mode == .external)
-            precondition(model.suggestsServiceUpdate == lostConnection)
             model.receive(failure, installation: installed)
             precondition(model.retryState == .failed(date), "Polling must not overwrite the manual attempt")
             model.receive(Snapshot(mode: .normal, battery: battery), installation: .ready)
             precondition(model.retryState == .idle && model.canStart)
-            precondition(!model.suggestsServiceUpdate)
         }
         let failedRead = Snapshot(battery: Battery(onBattery: nil, percent: 18), error: "Ошибка чтения")
-        let offline = Snapshot(mode: .normal, battery: Battery(onBattery: true, percent: 18),
-                               error: "Нет связи со службой.")
         let restoring = Snapshot(mode: .recovering, battery: battery, error: "Проверяем состояние сна.")
-        for (start, first) in [(failedRead, Installation.ready), (restoring, .ready), (offline, .unreachable)] {
-            let retry = VoyagerModel(preview: start, working: false, installation: first, retryState: .checking)
-            let connectionFailed = first != .unreachable
-            retry.receive(connectionFailed ? offline : failedRead, installation: connectionFailed ? .unreachable : .ready)
-            precondition(retry.retryState == .idle && !retry.suggestsServiceUpdate)
-            precondition(!retry.connectionHint.contains("Обновить"))
-        }
-        let directCheck = VoyagerModel(preview: Snapshot(mode: .normal, battery: battery),
-                                       working: false, retryState: .checking)
-        directCheck.receive(offline, installation: .unreachable)
-        precondition(directCheck.suggestsServiceUpdate)
+        let retry = VoyagerModel(preview: restoring, working: false, retryState: .checking)
+        retry.receive(failedRead, installation: .ready)
+        precondition(retry.retryState == .idle)
         print("A changed issue does not inherit the previous manual retry")
         let model = VoyagerModel(preview: failedRead, working: false, retryState: .failed(.now))
         precondition(model.protectionHint.warning && model.protectionHint.text.contains("источник питания"))
         precondition(model.serviceDetail.contains("Ошибка чтения") && model.recoveryLink?.help.contains("⌘1") == true)
-        model.receive(offline, installation: .unreachable)
-        precondition(model.retryState == .idle && !model.connectionDetail.contains("обновить"))
-        precondition(model.protectionHint.warning && model.protectionHint.text.contains("15%"))
-        let retry = VoyagerModel(preview: offline, working: false, installation: .unreachable, retryState: .failed(.now))
-        precondition(retry.suggestsServiceUpdate && retry.connectionHint.contains("Обновить…"))
-        for result in [VoyagerModel.SetupResult.installed, .updated] {
-            let postSetup = VoyagerModel(preview: offline, working: false, installation: .unreachable,
-                                         retryState: .failed(.now), setupAwaitingReply: result)
-            precondition(!postSetup.canStart && !postSetup.suggestsServiceUpdate)
-            precondition(postSetup.connectionHint.contains(result == .installed ? "Служба установлена." : "Служба обновлена.") && postSetup.serviceDetail.contains("macOS"))
-            postSetup.receive(offline, installation: .unreachable)
-            precondition(postSetup.setupAwaitingReply == result && !postSetup.suggestsServiceUpdate)
-            for change in [Installation.ready, .missing, .needsUpdate, .otherUser] {
-                let changed = VoyagerModel(preview: offline, working: false, installation: .unreachable,
-                                           setupAwaitingReply: result)
-                changed.receive(Snapshot(mode: .normal, battery: battery), installation: change)
-                precondition(changed.setupAwaitingReply == nil)
-            }
-        }
-        let verifying = VoyagerModel(preview: Snapshot(mode: .normal, battery: battery), working: true,
-                                     activity: .verifyService, setupAwaitingReply: .installed)
-        precondition(!verifying.canChooseDuration && !verifying.canConfigure && !verifying.canEditThreshold)
-        precondition(verifying.serviceDetail == verifying.sessionMenuTitle && verifying.serviceDetail.contains("Проверяем связь"))
-        precondition(verifying.quickCommands.durationTitle == nil && verifying.shouldQuit() == .terminateNow)
-        print("Service verification, setup result and recovery verified")
-        let updating = VoyagerModel(preview: offline, working: true, installation: .unreachable,
-                                    retryState: .failed(.now), activity: .update)
-        precondition(!updating.suggestsServiceUpdate && updating.connectionHint == SessionActivity.update.title)
-        retry.receive(failedRead, installation: .ready)
-        precondition(retry.retryState == .idle && retry.protectionHint.warning)
-        precondition(!retry.suggestsServiceUpdate)
         retry.receive(Snapshot(mode: .normal, battery: battery), installation: .ready)
         precondition(!retry.protectionHint.warning && retry.canStart)
         print("Manual retry result, changing failures, battery advice and recovery verified")
@@ -890,12 +758,12 @@ enum Preview {
     static func checkPresetSelection() {
         let battery = Battery(onBattery: false, percent: 64)
         let idle = Snapshot(mode: .normal, battery: battery)
-        let model = VoyagerModel(preview: idle, working: false, installation: .missing)
+        let model = VoyagerModel(preview: idle, working: false, installation: .ready)
         var choices: [Int] = []
         let observer = model.presetChosen.sink { choices.append($0) }
         defer { observer.cancel() }
         model.choose(17)
-        for installation in [Installation.missing, .ready] {
+        for installation in [Installation.otherUser, .ready] {
             model.receive(Snapshot(), installation: installation)
             precondition(!model.canToggle && !model.canChooseDuration)
             model.toggle()
@@ -905,17 +773,16 @@ enum Preview {
             }
             precondition(choices.isEmpty && !model.hasDialog && !model.working)
         }
-        model.receive(idle, installation: .missing)
+        model.receive(idle, installation: .ready)
         precondition(choices.isEmpty)
         model.choose(30)
-        model.choose(15) // A sheet is already open.
-        precondition(choices == [30] && model.hasDialog)
-        model.confirmation = nil
-        model.choose(30)
-        model.confirmation = nil
+        model.choose(15) // A request is already in flight.
         model.toggle()
-        precondition(choices == [30, 30, 0])
-        print("Timer choices, repeated selections and blocked commands verified")
+        precondition(choices == [30] && model.working && !model.hasDialog)
+        let fresh = VoyagerModel(preview: idle, working: false)
+        fresh.toggle()
+        precondition(fresh.activity == .request(.begin(minutes: 0, threshold: 20, takeOver: false)))
+        print("First timer choice, untimed toggle and in-flight command protection verified")
     }
 
     static func checkThresholdSteps() {
@@ -968,7 +835,6 @@ enum Preview {
         }
         for locked in [VoyagerModel(preview: idle, working: true),
                        VoyagerModel(preview: idle, working: false, installation: .otherUser),
-                       VoyagerModel(preview: idle, working: false, installation: .unreachable),
                        VoyagerModel(preview: Snapshot(mode: .normal, battery: battery, error: "Ошибка"), working: false)] {
             precondition(locked.startThresholdReduction == nil)
         }
@@ -982,16 +848,14 @@ enum Preview {
         model.applyThresholdReduction(offer)
         precondition(model.threshold == 20)
         model.editThreshold(false)
-        for installation in [Installation.ready, .missing, .needsUpdate] {
-            model.chooseThreshold(20)
-            model.receive(idle, installation: installation)
-            precondition(model.startThresholdReduction == offer)
-            model.applyThresholdReduction(offer)
-            model.applyThresholdReduction(offer)
-            model.receive(idle, installation: installation)
-            precondition(model.threshold == 15 && model.canStart && model.startThresholdReduction == nil)
-            precondition(model.activity == nil && model.confirmation == nil && model.state.mode == .normal)
-        }
+        model.chooseThreshold(20)
+        model.receive(idle, installation: .ready)
+        precondition(model.startThresholdReduction == offer)
+        model.applyThresholdReduction(offer)
+        model.applyThresholdReduction(offer)
+        model.receive(idle, installation: .ready)
+        precondition(model.threshold == 15 && model.canStart && model.startThresholdReduction == nil)
+        precondition(model.activity == nil && model.confirmation == nil && model.state.mode == .normal)
         print("Threshold shortcut, stale actions, setup and slider ownership verified")
     }
 
@@ -1034,20 +898,18 @@ enum Preview {
         let battery = Battery(onBattery: false, percent: 84)
         let idle = Snapshot(mode: .normal, battery: battery)
         let setup = VoyagerModel(preview: idle, working: false)
-        for installation in [Installation.missing, .needsUpdate] {
-            let ready = setup.menuContext
-            setup.receive(idle, installation: installation)
-            let prompt = setup.menuContext
-            precondition(prompt != ready)
-            setup.toggle(from: ready)
-            setup.choose(30, from: ready)
-            precondition(!setup.hasDialog && !setup.working)
-            setup.receive(idle, installation: .ready)
-            setup.toggle(from: prompt)
-            setup.choose(30, from: prompt)
-            precondition(!setup.hasDialog && !setup.working && setup.canStart)
-        }
-        print("Setup and direct start cannot reuse each other's input")
+        let ready = setup.menuContext
+        setup.receive(idle, installation: .otherUser)
+        let prompt = setup.menuContext
+        precondition(prompt != ready)
+        setup.toggle(from: ready)
+        setup.choose(30, from: ready)
+        precondition(!setup.hasDialog && !setup.working)
+        setup.receive(idle, installation: .ready)
+        setup.toggle(from: prompt)
+        setup.choose(30, from: prompt)
+        precondition(!setup.hasDialog && !setup.working && setup.canStart)
+        print("A change of owner invalidates an earlier press")
         let timer = Snapshot(mode: .active, minutes: 30, endsAt: .now.addingTimeInterval(60),
                              threshold: 20, battery: battery)
         let done = Snapshot(mode: .normal, battery: battery, message: Snapshot.AutomaticStop.timer.rawValue)
@@ -1108,7 +970,7 @@ enum Preview {
                 precondition(model.repeatMinutes == (command == .stop ? nil : minutes))
             }
             model.receive(timer, installation: .ready)
-            model.receive(waiting, installation: .unreachable)
+            model.receive(waiting, installation: .otherUser)
             model.receive(done, installation: .ready)
             precondition(model.repeatMinutes == nil)
             model.receive(timer, installation: .ready)
@@ -1332,10 +1194,8 @@ enum Preview {
                                               battery: Battery(onBattery: true),
                                               message: Battery(onBattery: true).protectionIssue)),
             ("settings-failed-readings", failedReadings),
-            ("session-disconnected", active),
-            ("session-reconnected", active),
-            ("settings-session-disconnected", active),
-            ("settings-session-reconnected", active),
+            ("session-interrupted", active),
+            ("settings-session-interrupted", active),
             ("settings-peer-unverified", Snapshot(mode: .otherClient, minutes: 30, endsAt: active.endsAt,
                                                   threshold: 40, battery: partial, message: partial.protectionIssue)),
             ("timer-midway", Snapshot(mode: .active, minutes: 15, endsAt: Date().addingTimeInterval(450),
@@ -1400,16 +1260,6 @@ enum Preview {
             ("other-user", Snapshot(mode: .normal, battery: ac)),
             ("interrupted-other-user", Snapshot(mode: .external, battery: mobile,
                                 message: "Предыдущий сеанс прерван. Выберите «Разрешить сон», чтобы снять запрет.")),
-            ("unreachable", Snapshot(mode: .normal, battery: ac, error: "Нет связи со службой.")),
-            ("verify-service", Snapshot(mode: .normal, battery: ac)),
-            ("settings-verify-service", Snapshot(mode: .normal, battery: ac)),
-            ("retry-installed-unreachable", Snapshot(mode: .normal, battery: ac, error: "Нет связи со службой.")),
-            ("settings-installed-unreachable", Snapshot(mode: .normal, battery: ac, error: "Нет связи со службой.")),
-            ("retry-updated-unreachable", Snapshot(mode: .external, battery: low,
-                                                    message: "Предыдущий сеанс прерван.", error: "Нет связи со службой.")),
-            ("settings-updated-unreachable", Snapshot(mode: .external, battery: low,
-                                                       message: "Предыдущий сеанс прерван.", error: "Нет связи со службой.")),
-            ("settings-unreachable", Snapshot(mode: .normal, battery: ac, error: "Нет связи со службой.")),
             ("settings-unverified", Snapshot(mode: .active, minutes: 60, endsAt: active.endsAt, threshold: 35,
                                               battery: ac, error: "Не удалось прочитать настройки питания.")),
             ("settings-unverified-cutoff", Snapshot(mode: .active, minutes: 30, endsAt: active.endsAt,
@@ -1439,11 +1289,7 @@ enum Preview {
             ("retry-partial-power", Snapshot(battery: partial, error: "Не удалось прочитать настройки питания.")),
             ("retry-no-charge", Snapshot(battery: Battery(onBattery: true), error: "Не удалось прочитать настройки питания.")),
             ("settings-retry-partial", Snapshot(battery: partial, error: "Не удалось прочитать настройки питания.")),
-            ("settings-no-charge-unreachable", Snapshot(mode: .normal, battery: Battery(onBattery: true),
-                                                       error: "Нет связи со службой.")),
-            ("settings-source-unreachable", Snapshot(mode: .normal, battery: .unknown, error: "Нет связи со службой.")),
             ("retry-recovering", recovering),
-            ("retry-unreachable", Snapshot(mode: .external, battery: ac, message: "Предыдущий сеанс прерван.")),
             ("quitting", active),
             ("settings-quitting", active),
             ("loading", Snapshot()),
@@ -1500,11 +1346,7 @@ enum Preview {
             ("settings-interrupted", Snapshot(mode: .external, battery: ac, message: "Предыдущий сеанс прерван.")),
             ("settings-interrupted-first", Snapshot(mode: .external, battery: ac, message: "Предыдущий сеанс прерван.")),
             ("settings-interrupted-update", Snapshot(mode: .external, battery: ac, message: "Предыдущий сеанс прерван.")),
-            ("settings-interrupted-unreachable", Snapshot(mode: .external, battery: Battery(onBattery: true, percent: 18),
-                                                         message: "Предыдущий сеанс прерван.", error: "Нет связи со службой.")),
             ("settings-sleep-unknown", Snapshot(battery: mobile, error: "Не удалось прочитать настройки питания.")),
-            ("interrupted-unreachable", Snapshot(mode: .external, battery: Battery(onBattery: true, percent: 18),
-                                                message: "Предыдущий сеанс прерван.", error: "Нет связи со службой.")),
             ("settings-first", Snapshot(mode: .normal, battery: ac)),
             ("settings-update", Snapshot(mode: .normal, battery: ac)),
             ("settings-normal", Snapshot(mode: .normal, battery: mobile))
@@ -1520,10 +1362,7 @@ enum Preview {
         for (name, snapshot) in scenarios {
             for dark in [true, false] {
                 try autoreleasepool {
-                    let installation: Installation = name.hasSuffix("other-user") ? .otherUser :
-                        name.hasSuffix("unreachable") ? .unreachable :
-                        ["settings-update", "settings-interrupted-update", "update", "interrupted-update"].contains(name) ? .needsUpdate :
-                        (["settings-first", "settings-interrupted-first", "interrupted-first", "working", "first-use", "first-use-low"].contains(name) ? .missing : .ready)
+                    let installation: Installation = name.hasSuffix("other-user") ? .otherUser : .ready
                     let activity: SessionActivity?
                     switch name {
                     case "open-lid-pending": activity = .request(.changeLidBehavior(.keepAwake))
@@ -1531,26 +1370,19 @@ enum Preview {
                     case "interrupted-releasing": activity = .request(.allowExternalSleep)
                     case "starting", "settings-starting", "switching":
                         activity = .request(.begin(minutes: 30, threshold: 20, takeOver: false))
-                    case "working": activity = .install
-                    case "verify-service", "settings-verify-service": activity = .verifyService
+                    case "working": activity = .request(.beginOpenLid(minutes: 0, threshold: 20))
                     case "threshold-pending", "settings-threshold-pending": activity = .request(.threshold(15))
                     case "stopping", "quitting", "settings-quitting": activity = .request(.stop)
                     default: activity = nil
                     }
-                    let setup: VoyagerModel.SetupResult? = name.hasSuffix("updated-unreachable") ? .updated :
-                        name.hasSuffix("installed-unreachable") || activity == .verifyService ? .installed : nil
                     let model = VoyagerModel(preview: snapshot, working: activity != nil,
                                              installation: installation, retryState: name.hasPrefix("retry-") ? .failed(.now) : .idle,
-                                             activity: activity, setupAwaitingReply: setup)
+                                             activity: activity, hasLegacyService: name.contains("update"))
                     if name == "open-lid-ready" || name == "open-lid-external" {
                         model.chooseLidBehavior(.allowSleep, from: model.menuContext)
                     }
-                    if name.hasSuffix("session-disconnected") || name.hasSuffix("session-reconnected") {
-                        model.receive(Snapshot(mode: .normal, battery: ac, error: "Нет связи со службой."),
-                                      installation: .unreachable)
-                        if name.hasSuffix("session-reconnected") {
-                            model.receive(Snapshot(mode: .normal, battery: ac), installation: .ready)
-                        }
+                    if name.hasSuffix("session-interrupted") {
+                        model.receive(Snapshot(mode: .normal, battery: ac), installation: .ready)
                     }
                     if name.hasPrefix("repeat-") {
                         model.receive(Snapshot(mode: .normal, battery: snapshot.battery,
