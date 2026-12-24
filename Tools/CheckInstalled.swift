@@ -32,16 +32,16 @@ enum CheckInstalled {
         return items
     }
 
-    static func element(_ app: AXUIElement, role: String, label: String) -> AXUIElement? {
+    static func element(_ app: AXUIElement, role: String, labels: [String]) -> AXUIElement? {
         controls(app).first {
             attribute($0, "AXRole") as? String == role &&
-            attribute($0, "AXDescription") as? String == label &&
+            labels.contains(attribute($0, "AXDescription") as? String ?? "") &&
             (attribute($0, "AXEnabled") as? NSNumber)?.boolValue == true
         }
     }
 
     static func toggle(_ app: AXUIElement, on: Bool) -> AXUIElement? {
-        guard let item = element(app, role: "AXCheckBox", label: "Не засыпать"),
+        guard let item = element(app, role: "AXCheckBox", labels: ["Не засыпать", "Keep Awake"]),
               (attribute(item, "AXValue") as? NSNumber)?.boolValue == on else { return nil }
         return item
     }
@@ -148,7 +148,7 @@ enum CheckInstalled {
         guard SessionRecord.status() == .idle else { throw CheckFailure("Existing session. No changes made.") }
         let started = Monotonic.now()
         try click(initial)
-        print("AXPress — Не засыпать. An installed matching service should not prompt for a password.")
+        print("AXPress — Keep Awake. An installed matching service should not prompt for a password.")
         fflush(stdout)
         var stopped = false
         defer {
@@ -164,12 +164,12 @@ enum CheckInstalled {
             throw CheckFailure("The app did not confirm activation. Inspect its window.")
         }
         let full = try verifyRunning("Enabled")
-        guard let timer = element(app, role: "AXButton", label: "Запустить на 15 мин") else {
+        guard let timer = element(app, role: "AXButton", labels: ["Запустить на 15 мин", "Start for 15 min"]) else {
             throw CheckFailure("No 15-minute button.")
         }
         try click(timer)
         guard wait(3, for: {
-            element(app, role: "AXButton", label: "Перезапустить на 15 мин") != nil
+            element(app, role: "AXButton", labels: ["Перезапустить на 15 мин", "Restart for 15 min"]) != nil
         }) else { throw CheckFailure("Timer did not start.") }
         guard try verifyRunning("15-minute timer selected") == full else {
             throw CheckFailure("Timer selection changed the lid policy.")
@@ -182,7 +182,7 @@ enum CheckInstalled {
             print("SIGKILL — test instance")
         } else {
             try click(active)
-            print("AXPress — Не засыпать")
+            print("AXPress — Keep Awake")
         }
         guard wait(10, for: {
             (mode == "--live-crash" ? running.isTerminated : toggle(app, on: false) != nil)

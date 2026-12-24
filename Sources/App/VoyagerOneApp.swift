@@ -83,6 +83,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var preferences: NSWindow?
     private var statusItem: NSStatusItem!
     private var observation: AnyCancellable?
+    private var languageObservation: AnyCancellable?
+    private var localeObservation: AnyCancellable?
     private var countdown: Timer? {
         didSet { oldValue?.invalidate() }
     }
@@ -142,6 +144,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         statusItem.button?.action = #selector(togglePanel)
         statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         statusItem.button?.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        languageObservation = model.$resolvedLanguage.dropFirst().sink { [weak self] _ in
+            guard let self else { return }
+            self.openSessionMenu?.cancelTracking()
+            self.openProtection?.cancelTracking()
+            self.configureMenu()
+            self.preferences?.title = tr("settings.window")
+            self.updateStatusItem(self.model.presentation, display: self.model.menuBarDisplay)
+        }
+        localeObservation = NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)
+            .receive(on: RunLoop.main).sink { [weak self] _ in self?.model.refreshLanguage() }
         observation = model.$state.combineLatest(model.$visibility, model.$awaitingTimerResult)
             .sink { [weak self] state, visibility, expired in
                 let session = SessionPresentation(state: state)
@@ -172,7 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 let alert = NSAlert()
                 alert.messageText = message.title
                 alert.informativeText = message.detail
-                let ok = alert.addButton(withTitle: "ОК")
+                let ok = alert.addButton(withTitle: tr("action.ok"))
                 let escape = alert.handleEscape(with: ok)
                 alert.beginSheetModal(for: self.sheetParent(settings: self.preferences?.isKeyWindow == true)) { _ in
                     if let escape { NSEvent.removeMonitor(escape) }
@@ -226,13 +238,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
                 statusItem.length = title.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
             }
-            if !title.isEmpty, let end = session?.deadline {
-                button.setAccessibilityValue(SessionPresentation.spokenRemaining(until: end, at: now))
-            } else {
+            if title.isEmpty {
                 button.setAccessibilityValue(nil)
                 // The old tooltip can outlive the clock while the service confirms the result.
                 if let session { updateStatusLabel(session, at: now) }
             }
+        }
+        if !title.isEmpty, let end = session?.deadline {
+            statusItem.button?.setAccessibilityValue(SessionPresentation.spokenRemaining(until: end, at: now))
         }
         guard let tick = session?.nextTick(after: now), !title.isEmpty else {
             countdown = nil
@@ -273,7 +286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             alert.accessoryView = summary
         }
         let proceed = alert.addButton(withTitle: action.button)
-        let cancel = alert.addButton(withTitle: "Отмена")
+        let cancel = alert.addButton(withTitle: tr("action.cancel"))
         cancel.keyEquivalent = "\u{1b}"
         if action.destructive {
             proceed.hasDestructiveAction = true
@@ -289,20 +302,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let bar = NSMenu()
         let appItem = NSMenuItem()
         let menu = NSMenu(title: "Voyager One")
-        menu.addItem(withTitle: "О Voyager One", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: tr("menu.about"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Настройки…", action: #selector(settings), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: tr("action.settings"), action: #selector(settings), keyEquivalent: ",").target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Скрыть Voyager One", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        let others = menu.addItem(withTitle: "Скрыть остальные", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        menu.addItem(withTitle: tr("menu.hide"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let others = menu.addItem(withTitle: tr("menu.hideOthers"), action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
         others.keyEquivalentModifierMask = [.option, .command]
-        menu.addItem(withTitle: "Показать все", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: tr("menu.showAll"), action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Выйти из Voyager One", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: tr("menu.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = menu
         bar.addItem(appItem)
         let sessionItem = NSMenuItem()
-        let session = SessionMenu(title: "Сеанс")
+        let session = SessionMenu(title: tr("menu.session"))
         session.delegate = self
         session.addItem(.sectionHeader(title: model.sessionMenuHeading))
         addDurations(to: session)
@@ -315,10 +328,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         sessionItem.submenu = session
         bar.addItem(sessionItem)
         let windowItem = NSMenuItem()
-        let windows = NSMenu(title: "Окно")
-        windows.addItem(withTitle: "Открыть Voyager One", action: #selector(showWindow), keyEquivalent: "1").target = self
-        windows.addItem(withTitle: "Свернуть", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        windows.addItem(withTitle: "Закрыть", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let windows = NSMenu(title: tr("menu.window"))
+        windows.addItem(withTitle: tr("menu.open"), action: #selector(showWindow), keyEquivalent: "1").target = self
+        windows.addItem(withTitle: tr("menu.minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windows.addItem(withTitle: tr("menu.close"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         windowItem.submenu = windows
         bar.addItem(windowItem)
         NSApp.mainMenu = bar
@@ -463,7 +476,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     private func addStop(to menu: NSMenu) {
-        let item = addCommand(.stop, title: "Завершить сеанс", to: menu)
+        let item = addCommand(.stop, title: tr("action.endSession"), to: menu)
         item.image = NSImage(systemSymbolName: "stop.circle", accessibilityDescription: nil)
     }
 
@@ -473,7 +486,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if let minutes = model.repeatMinutes {
             let again = addCommand(.repeatTimer(minutes), title: SessionPresentation.repeatLabel(minutes), to: menu)
             again.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
-            title = "Выбрать длительность"
+            title = tr("menu.choose")
         }
         let choices = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
         choices.image = NSImage(systemSymbolName: "timer", accessibilityDescription: nil)
@@ -508,11 +521,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             addProtection(to: menu, commands: commands)
         }
         if menu.items.last?.isSectionHeader == false { menu.addItem(.separator()) }
-        let open = menu.addItem(withTitle: "Открыть Voyager One", action: #selector(showWindow), keyEquivalent: "")
+        let open = menu.addItem(withTitle: tr("menu.open"), action: #selector(showWindow), keyEquivalent: "")
         open.target = self
         open.image = NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil)
         if inStatusBar {
-            let prefs = menu.addItem(withTitle: "Настройки…", action: #selector(settings), keyEquivalent: "")
+            let prefs = menu.addItem(withTitle: tr("action.settings"), action: #selector(settings), keyEquivalent: "")
             prefs.target = self
             prefs.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         }
@@ -552,7 +565,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if let preferences { return preferences }
         let preferences = SettingsWindow(contentRect: NSRect(origin: .zero, size: SettingsView.size),
                                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        preferences.title = "Настройки Voyager One"
+        preferences.title = tr("settings.window")
         preferences.isReleasedWhenClosed = false
         preferences.isRestorable = false
         preferences.contentView = NSHostingView(rootView: SettingsView(model: model) { [weak self] in

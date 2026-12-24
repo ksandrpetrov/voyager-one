@@ -64,19 +64,20 @@ enum Preview {
             func checkVisible(_ view: NSView) {
                 if let scroll = view as? NSScrollView, let document = scroll.documentView {
                     precondition(document.frame.height <= scroll.contentSize.height,
-                                 "Content in \(name) requires scrolling")
+                                 "Content in \(name) requires scrolling (\(document.frame.height) in \(scroll.contentSize.height))")
                 }
                 view.subviews.forEach(checkVisible)
             }
             checkVisible(hosting)
         }
         let scenario = name.hasSuffix("-menu") ? String(name.dropLast(5)) : name
+        let english = L10n.language == .english
         switch scenario {
         case "normal", "timer", "minimum-charge", "first-use", "update", "repeat-short", "repeat-long", "repeat-contrast":
             checkThresholdMenu(in: hosting, enabled: true)
-        case "near-limit": checkThresholdMenu(in: hosting, enabled: true, confirmed: 25, warning: "При заряде 25%")
-        case "plugged-session": checkThresholdMenu(in: hosting, enabled: true, confirmed: 25, warning: "Если отключить питание")
-        case "low": checkThresholdMenu(in: hosting, enabled: true, confirmed: 20, warning: "Снизьте порог")
+        case "near-limit": checkThresholdMenu(in: hosting, enabled: true, confirmed: 25, warning: english ? "end at 25%" : "При заряде 25%")
+        case "plugged-session": checkThresholdMenu(in: hosting, enabled: true, confirmed: 25, warning: english ? "Unplugging" : "Если отключить питание")
+        case "low": checkThresholdMenu(in: hosting, enabled: true, confirmed: 20, warning: english ? "Lower the threshold" : "Снизьте порог")
         case "threshold-pending": checkThresholdMenu(in: hosting, enabled: false, confirmed: 20)
         case "timer-elapsed", "recovering", "working", "quitting", "other-known":
             checkThresholdMenu(in: hosting, enabled: false)
@@ -108,7 +109,7 @@ enum Preview {
                                     colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         rep.size = bounds.size
         hosting.cacheDisplay(in: bounds, to: rep)
-        let file = name + (dark ? "-dark" : "-light") + ".png"
+        let file = name + (english ? "-en" : "") + (dark ? "-dark" : "-light") + ".png"
         try rep.representation(using: .png, properties: [:])!.write(to: output.appendingPathComponent(file))
         print(file, bounds.size)
     }
@@ -161,6 +162,45 @@ enum Preview {
         print("Dock policy failure preserves the menu bar and the previous selection")
     }
 
+    static func checkLanguageChoices() {
+        let suite = "VoyagerLanguagePreview." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        let previous = L10n.language
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            L10n.language = previous
+        }
+        let model = VoyagerModel(defaults: defaults)
+        precondition(model.language == .system && model.resolvedLanguage == LanguagePreference.system.resolve())
+        model.refreshLanguage(preferredLanguages: ["ru-RU"])
+        precondition(model.resolvedLanguage == .russian && tr("settings.language") == "Язык")
+        let battery = Battery(onBattery: true, percent: 42)
+        let active = Snapshot(mode: .active, minutes: 30, endsAt: .now.addingTimeInterval(600),
+                              threshold: 25, battery: battery, lidBehavior: .allowSleep)
+        model.receive(active, installation: .ready)
+        let context = model.menuContext
+        model.language = .english
+        model.refreshLanguage(preferredLanguages: ["ru-RU"])
+        precondition(model.resolvedLanguage == .english && model.state == active && model.menuContext == context)
+        precondition(model.threshold == 25 && model.lidBehavior == .allowSleep && model.presentation.headline == "Mac is awake")
+        precondition(model.sessionMenuHeading.contains("Timer ends at") && !model.working && !model.hasDialog)
+        precondition(VoyagerModel(defaults: defaults).language == .english)
+        model.receive(Snapshot(mode: .normal, battery: battery, message: Snapshot.AutomaticStop.timer.rawValue),
+                      installation: .ready)
+        precondition(model.repeatMinutes == 30 && model.notice?.event == "Timer ended.")
+        model.language = .russian
+        precondition(model.repeatMinutes == 30 && model.notice?.event == "Таймер завершён.")
+        precondition(VoyagerModel(defaults: defaults).language == .russian)
+        model.language = .system
+        model.refreshLanguage(preferredLanguages: ["en-US"])
+        precondition(model.resolvedLanguage == .english && model.repeatMinutes == 30)
+        let install = VoyagerModel.Confirmation.install(next: .beginOpenLid(minutes: 15, threshold: 25), update: false)
+        precondition(install.title == "Install the service and start the timer?")
+        precondition(install.button == "Install and Start" && install.detail.contains("15 min") && install.detail.contains("25%"))
+        precondition(VoyagerModel(defaults: defaults).language == .system)
+        print("Language selection, persistence, system changes and uninterrupted session verified")
+    }
+
     static func checkLidChoices() {
         let suite = "VoyagerLidPreview." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -168,6 +208,7 @@ enum Preview {
         let battery = Battery(onBattery: false, percent: 64)
         let idle = Snapshot(mode: .normal, battery: battery)
         let model = VoyagerModel(defaults: defaults)
+        model.language = .russian
         model.receive(idle, installation: .missing)
         precondition(model.lidBehavior == .keepAwake)
         let original = model.menuContext
@@ -819,7 +860,7 @@ enum Preview {
             let postSetup = VoyagerModel(preview: offline, working: false, installation: .unreachable,
                                          retryState: .failed(.now), setupAwaitingReply: result)
             precondition(!postSetup.canStart && !postSetup.suggestsServiceUpdate)
-            precondition(postSetup.connectionHint.contains(result.rawValue) && postSetup.serviceDetail.contains("macOS"))
+            precondition(postSetup.connectionHint.contains(result == .installed ? "Служба установлена." : "Служба обновлена.") && postSetup.serviceDetail.contains("macOS"))
             postSetup.receive(offline, installation: .unreachable)
             precondition(postSetup.setupAwaitingReply == result && !postSetup.suggestsServiceUpdate)
             for change in [Installation.ready, .missing, .needsUpdate, .otherUser] {
@@ -1166,7 +1207,7 @@ enum Preview {
                 let idle = size(focused: false, contrast: .standard)
                 precondition(idle.height >= 28 && idle.width >= 28)
                 // Keep room for the keyboard preview in the 350 pt menu panel.
-                precondition(idle.width <= MenuPanel.width - 2 * 16 - 170)
+                precondition(idle.width <= MenuPanel.width - 2 * 16 - 170, "Shortcut too wide: \(minutes) / \(restarting) / \(idle.width)")
                 precondition(size(focused: true, contrast: .standard) == idle)
                 precondition(size(focused: true, contrast: .increased) == idle)
             }
@@ -1206,6 +1247,7 @@ enum Preview {
             guard let path = Bundle.main.path(forResource: name, ofType: "png"), NSImage(contentsOfFile: path) != nil
             else { fatalError("Missing \(name).png") }
         }
+        checkLanguageChoices()
         checkSettingsStatus()
         checkDockVisibility()
         checkCountdownExample()
@@ -1227,7 +1269,6 @@ enum Preview {
         checkAlertKeys()
         checkQuitDuringOperation()
         checkRetryFeedback()
-        checkTimerShortcuts()
         checkContrast()
         let ac = Battery(onBattery: false, percent: 75)
         let mobile = Battery(onBattery: true, percent: 68)
@@ -1468,6 +1509,14 @@ enum Preview {
             ("settings-update", Snapshot(mode: .normal, battery: ac)),
             ("settings-normal", Snapshot(mode: .normal, battery: mobile))
         ]
+        for language in InterfaceLanguage.allCases {
+            L10n.language = language
+            checkTimerShortcuts()
+            try captureScenarios(scenarios, ac: ac)
+        }
+    }
+
+    static func captureScenarios(_ scenarios: [(String, Snapshot)], ac: Battery) throws {
         for (name, snapshot) in scenarios {
             for dark in [true, false] {
                 try autoreleasepool {
@@ -1521,7 +1570,7 @@ enum Preview {
                     if name.hasSuffix("threshold-pending") {
                         model.threshold = 15
                         precondition(model.changingThreshold && model.sessionActivity == nil && !model.canEditThreshold)
-                        precondition(!model.serviceDetail.contains("Меняем порог"))
+                        precondition(!model.serviceDetail.contains(L10n.language == .english ? "Changing the threshold" : "Меняем порог"))
                         precondition(model.sessionThreshold == 20 && model.protectionHint.warning &&
                                      model.protectionHint.text.contains("20%"))
                     }

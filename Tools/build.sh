@@ -29,6 +29,9 @@ verify_voyager_bundle() {
     test -x "$helper"
     test -x "$1/Contents/MacOS/$name"
     test -s "$1/Contents/Resources/VoyagerOne.icns"
+    for table in ru.lproj/Localizable en.lproj/Localizable en.lproj/Service; do
+        plutil -lint -s "$1/Contents/Resources/$table.strings"
+    done
     if [ "$destination" = "generic/platform=macOS" ]; then
         for binary in "$1/Contents/MacOS/$name" "$helper"; do
             architectures="$(/usr/bin/lipo -archs "$binary")"

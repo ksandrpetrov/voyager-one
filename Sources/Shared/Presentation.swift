@@ -29,27 +29,27 @@ struct AppVisibility: Equatable {
     }
 
     var dockHint: String {
-        if !showInDock { return "Значок появится в Dock и останется в строке меню." }
-        if menuBar == .hidden { return "Значок переместится из Dock в строку меню." }
-        return "Значок останется только в строке меню."
+        if !showInDock { return tr("dock.showHint") }
+        if menuBar == .hidden { return tr("dock.moveHint") }
+        return tr("dock.hideHint")
     }
 
     var detail: String {
         switch menuBar {
-        case .hidden: return "Если скрыть значок в Dock, он появится в строке меню."
-        case .countdown: return "Отсчёт рядом со значком виден, пока идёт таймер."
-        case .icon where !showInDock: return "Если скрыть значок в строке меню, он появится в Dock."
-        case .icon: return "Щелчок по значку вверху открывает панель, правый — меню."
+        case .hidden: return tr("icon.hiddenHint")
+        case .countdown: return tr("icon.countdownHint")
+        case .icon where !showInDock: return tr("icon.menuOnlyHint")
+        case .icon: return tr("icon.clickHint")
         }
     }
 
     func detail(for session: SessionPresentation, at now: Date) -> String {
         guard menuBar == .countdown, let end = session.deadline, end > now else { return detail }
         if session.state.mode == .otherClient {
-            return "Таймер запущен в другой копии Voyager One."
+            return tr("icon.otherTimer")
         }
         if session.sessionHasError, let title = session.timerTitle {
-            return title + ". Отсчёт скрыт, пока режим сна неизвестен."
+            return title + tr("icon.countdownHidden")
         }
         return detail
     }
@@ -62,21 +62,21 @@ enum SessionActivity: Equatable {
 
     var title: String {
         switch self {
-        case .install: return "Устанавливаем службу…"
-        case .update: return "Обновляем службу…"
-        case .remove: return "Удаляем службу…"
-        case .verifyService: return "Проверяем связь со службой…"
-        case .request(.begin(_, _, true)): return "Принимаем управление сном…"
-        case .request(.begin(0, _, false)), .request(.beginOpenLid(0, _)): return "Запускаем сеанс без таймера…"
-        case .request(.changeLidBehavior): return "Меняем режим сна…"
-        case .request(.changeDuration(0)): return "Снимаем таймер…"
+        case .install: return tr("activity.install")
+        case .update: return tr("activity.update")
+        case .remove: return tr("activity.remove")
+        case .verifyService: return tr("activity.verify")
+        case .request(.begin(_, _, true)): return tr("activity.transfer")
+        case .request(.begin(0, _, false)), .request(.beginOpenLid(0, _)): return tr("activity.untimed")
+        case .request(.changeLidBehavior): return tr("activity.changeMode")
+        case .request(.changeDuration(0)): return tr("activity.clearTimer")
         case .request(.begin(let minutes, _, false)), .request(.beginOpenLid(let minutes, _)),
              .request(.changeDuration(let minutes)):
-            return "Запускаем таймер на \(SessionPresentation.duration(minutes))…"
-        case .request(.threshold(let level, _)): return "Меняем порог на \(level)%…"
-        case .request(.stop): return "Завершаем сеанс…"
-        case .request(.allowExternalSleep): return "Разрешаем сон…"
-        case .request(.status): return "Проверяем режим сна…"
+            return tr("activity.timer", SessionPresentation.duration(minutes))
+        case .request(.threshold(let level, _)): return tr("activity.threshold", level)
+        case .request(.stop): return tr("activity.stop")
+        case .request(.allowExternalSleep): return tr("activity.allow")
+        case .request(.status): return tr("activity.check")
         }
     }
 }
@@ -141,15 +141,15 @@ struct SessionPresentation {
     var readingSleepMode: Bool { state.mode == .unknown && state.error == nil }
 
     var headline: String {
-        if state.mode == .recovering { return "Завершаем сеанс" }
-        if sessionHasError { return "Сеанс активен" }
+        if state.mode == .recovering { return tr("status.ending") }
+        if sessionHasError { return tr("status.active") }
         if state.lidBehavior == .allowSleep, state.mode == .active || state.mode == .otherClient {
-            return "Mac не спит"
+            return tr("status.awake")
         }
         switch scene {
-        case .neutral: return state.error == nil ? "Проверка…" : "Нет данных"
-        case .night: return "Сон разрешён"
-        case .sunrise: return "Сон отключён"
+        case .neutral: return state.error == nil ? tr("status.checking") : tr("status.unknown")
+        case .night: return tr("status.allowed")
+        case .sunrise: return tr("status.disabled")
         }
     }
 
@@ -164,17 +164,17 @@ struct SessionPresentation {
     }
 
     var completionTitle: String? {
-        completion?.rawValue.trimmingCharacters(in: .punctuationCharacters)
+        completion.map { L10n.diagnostic($0.rawValue).trimmingCharacters(in: .punctuationCharacters) }
     }
 
-    var sleepWarning: String? { completionTitle == nil ? nil : state.sleepWarning }
+    var sleepWarning: String? { completionTitle == nil ? nil : state.sleepWarning.map(L10n.diagnostic) }
 
     var endLabel: String? {
-        deadline.map { "До " + $0.formatted(date: .omitted, time: .shortened) }
+        deadline.map { tr("time.until") + $0.formatted(date: .omitted, time: .shortened) }
     }
 
     var timerTitle: String? {
-        deadline.map { (sessionHasError || state.lidBehavior == .allowSleep ? "Таймер до " : "Сон отключён до ") +
+        deadline.map { (sessionHasError || state.lidBehavior == .allowSleep ? tr("time.timerUntil") : tr("time.disabledUntil")) +
             $0.formatted(date: .omitted, time: .shortened) }
     }
 
@@ -183,14 +183,14 @@ struct SessionPresentation {
     func dockSessionTitle(at now: Date) -> String? {
         guard state.mode == .active, !sessionHasError, !checkingExpiry(at: now) else { return nil }
         if state.lidBehavior == .allowSleep { return menuDescription }
-        guard let deadline else { return "Сеанс без таймера" }
-        return "Таймер до " + deadline.formatted(date: .omitted, time: .shortened)
+        guard let deadline else { return tr("session.untimed") }
+        return tr("time.timerUntil") + deadline.formatted(date: .omitted, time: .shortened)
     }
 
     /// The external flag says nothing about which other app might need it.
     var externalContext: String? {
         guard state.mode == .external else { return nil }
-        return state.interruptedSession ? "Сеанс прерван" : "Вне Voyager One"
+        return state.interruptedSession ? tr("session.interrupted") : tr("session.outside")
     }
 
     enum ExternalAction: CaseIterable {
@@ -198,8 +198,8 @@ struct SessionPresentation {
 
         var title: String {
             switch self {
-            case .release: return "Разрешить сон…"
-            case .transfer: return "Передать управление…"
+            case .release: return tr("action.allowPrompt")
+            case .transfer: return tr("action.transferPrompt")
             }
         }
 
@@ -212,22 +212,22 @@ struct SessionPresentation {
     }
 
     var externalStatus: String {
-        state.interruptedSession ? "Сеанс прерван. Сон отключён" : "Сон отключён вне Voyager One"
+        state.interruptedSession ? tr("status.interrupted") : tr("status.external")
     }
 
     var menuDescription: String {
-        if let error = state.error {
+        if let error = state.displayError {
             return state.mode == .external ? externalStatus + ". " + error : error
         }
         switch state.mode {
         case .external: return externalStatus
-        case .otherClient: return "Сном управляет другая копия Voyager One"
+        case .otherClient: return tr("status.other")
         case .active:
             if state.lidBehavior == .allowSleep {
-                return (timerTitle ?? "Без таймера") + " · только с открытой крышкой"
+                return (timerTitle ?? tr("timer.none")) + tr("status.lidOpen")
             }
             if let timerTitle { return timerTitle }
-            return "Сон отключён без таймера"
+            return tr("status.untimed")
         default: return headline
         }
     }
@@ -257,14 +257,14 @@ struct SessionPresentation {
     private var protectionIssue: String? {
         guard state.mode == .active, let issue = state.battery.protectionIssue,
               state.message == issue else { return nil }
-        return issue
+        return L10n.diagnostic(issue)
     }
 
     /// Only abbreviate the known protection message. Keep other diagnostics verbatim.
     var compactProtectionIssue: String? {
         guard protectionIssue != nil else { return nil }
-        let reason = state.battery.onBattery == nil ? "Питание неизвестно" : "Заряд неизвестен"
-        return reason + ". Защита недоступна."
+        let reason = state.battery.onBattery == nil ? tr("power.unknown") : tr("power.noLevel")
+        return reason + tr("power.noProtection")
     }
 
     func menuSymbol(at now: Date) -> String {
@@ -277,7 +277,7 @@ struct SessionPresentation {
     func statusItemDescription(at now: Date, interruption: String? = nil) -> String {
         let label = menuDescription(at: now)
         if state.mode == .normal, state.error == nil, completion == nil,
-           let reason = state.message ?? interruption, !reason.isEmpty {
+           let reason = state.displayMessage ?? interruption, !reason.isEmpty {
             return reason + " " + label + "."
         }
         if let deadline, deadline <= now { return label }
@@ -320,11 +320,11 @@ struct SessionPresentation {
 
     func menuDescription(at now: Date) -> String {
         if let completion {
-            let result = completion.rawValue + " " + headline + "."
+            let result = L10n.diagnostic(completion.rawValue) + " " + headline + "."
             return sleepWarning.map { result + " " + $0 } ?? result
         }
         if checkingExpiry(at: now) {
-            return "Время вышло. Проверяем режим сна."
+            return tr("timer.elapsed")
         }
         return menuDescription
     }
@@ -353,9 +353,9 @@ struct SessionPresentation {
         }
         let title: String
         if minutes == 0, deadline != nil {
-            title = "Снимаем таймер…"
+            title = tr("activity.clearTimer")
         } else if minutes > 0, minutes == selectedMinutes {
-            title = "Перезапускаем таймер на \(Self.duration(minutes))…"
+            title = tr("activity.restart", Self.duration(minutes))
         } else {
             title = activity.title
         }
@@ -375,9 +375,9 @@ struct SessionPresentation {
         func warning(for level: Int) -> (menu: String, step: String)? {
             guard let firstWarning, level >= firstWarning else { return nil }
             switch mode {
-            case .active: return ("завершить сеанс", "Сеанс завершится сразу")
-            case .normal: return ("запуск недоступен", "Запуск будет недоступен")
-            case .external: return ("передача недоступна", "Передача управления будет недоступна")
+            case .active: return (tr("threshold.stop"), tr("threshold.stopNow"))
+            case .normal: return (tr("threshold.startBlocked"), tr("threshold.noStart"))
+            case .external: return (tr("threshold.transferBlocked"), tr("threshold.noTransfer"))
             default: return nil
             }
         }
@@ -400,10 +400,10 @@ struct SessionPresentation {
         let current: Int
         let proposed: Int
 
-        var title: String { "Снизить порог до \(proposed)%" }
-        var reason: String { "Нужен заряд выше \(current)%" }
+        var title: String { tr("threshold.lowerTo", proposed) }
+        var reason: String { tr("threshold.required", current) }
         var hint: String {
-            "Порог для следующих сеансов изменится с \(current)% до \(proposed)%. Сеанс не начнётся автоматически."
+            tr("threshold.changeHint", current, proposed)
         }
     }
 
@@ -417,16 +417,16 @@ struct SessionPresentation {
 
     func startAdvice(at threshold: Int) -> String? {
         guard let reduction = thresholdReduction(from: threshold) else {
-            return state.battery.startProblem(at: threshold)
+            return state.battery.startProblem(at: threshold).map(L10n.diagnostic)
         }
-        return "Снизьте порог до\u{00a0}\(reduction.proposed)% или подключите питание."
+        return tr("threshold.advice", reduction.proposed)
     }
 
     var powerSource: String {
         switch state.battery.onBattery {
-        case true: return "От батареи"
-        case false: return "От сети"
-        default: return "Питание неизвестно"
+        case true: return tr("power.battery")
+        case false: return tr("power.ac")
+        default: return tr("power.unknown")
         }
     }
 
@@ -441,7 +441,7 @@ struct SessionPresentation {
 
     var powerDescription: String {
         if let charge = state.battery.percent { return "\(powerSource), \(charge)%" }
-        return state.battery.onBattery == true ? "От батареи, заряд неизвестен" : powerSource
+        return state.battery.onBattery == true ? tr("power.noCharge") : powerSource
     }
 
     // The effect of choosing a cutoff is known from the battery reading even
@@ -449,14 +449,14 @@ struct SessionPresentation {
     func unplugWarning(at level: Int) -> String? {
         guard state.mode == .active, state.battery.onBattery == false,
               let charge = state.battery.percent, charge <= level else { return nil }
-        return "Если отключить питание, сеанс\u{00a0}завершится"
+        return tr("power.unplug")
     }
 
     var cutoffAdvice: String? {
         guard state.mode == .active, state.battery.onBattery == true, let charge = state.battery.percent,
               let cutoff = thresholdMenu.firstWarning else { return nil }
-        let limit = cutoff == Voyager.levels.upperBound ? "\(cutoff)%" : "от \(cutoff)%"
-        return "Заряд \(charge)%. При пороге \(limit) сеанс завершится сразу."
+        let limit = cutoff == Voyager.levels.upperBound ? "\(cutoff)%" : tr("threshold.atLeast", cutoff)
+        return tr("threshold.cutoffAdvice", charge, limit)
     }
 
     // The error symbol takes precedence over the shield in the status item.
@@ -470,9 +470,9 @@ struct SessionPresentation {
         guard state.mode == .active, let level = state.threshold else { return nil }
         if state.battery.onBattery == false { return unplugWarning(at: level) }
         guard state.battery.onBattery == true, let charge = state.battery.percent else { return nil }
-        if charge <= level { return "Достигнут порог защиты \(level)%" }
+        if charge <= level { return tr("threshold.reached", level) }
         // Give notice within one slider step. The service's cutoff stays unchanged.
-        return charge - level <= 5 ? "При заряде \(level)% сеанс завершится" : nil
+        return charge - level <= 5 ? tr("threshold.near", level) : nil
     }
 
     private static func seconds(until end: Date, at now: Date) -> Int {
@@ -486,17 +486,17 @@ struct SessionPresentation {
     static func spokenRemaining(until end: Date, at now: Date) -> String {
         let duration = Duration.seconds(seconds(until: end, at: now))
         let value = duration.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)
-            .locale(Locale(identifier: "ru")))
-        return "До конца сеанса \(value)"
+            .locale(L10n.language.locale))
+        return tr("time.remaining", value)
     }
 
     static func duration(_ minutes: Int) -> String {
-        if minutes == 0 { return "Без таймера" }
-        return minutes < 60 ? "\(minutes) мин" : "\(minutes / 60) ч"
+        if minutes == 0 { return tr("timer.none") }
+        return minutes < 60 ? tr("time.minutes", minutes) : tr("time.hours", minutes / 60)
     }
 
     static func repeatLabel(_ minutes: Int) -> String {
-        "Ещё " + duration(minutes)
+        tr("timer.repeat") + duration(minutes)
     }
 
     static func projectedEnd(for minutes: Int, at start: Date) -> String {
@@ -508,9 +508,9 @@ struct SessionPresentation {
         let end: String
         let current: String?
 
-        var detail: String { current.map { $0 + " → " + end } ?? "до " + end }
+        var detail: String { current.map { $0 + " → " + end } ?? tr("time.untilLower") + end }
         var spokenDetail: String {
-            current.map { "сейчас до " + $0 + ", после перезапуска до " + end } ?? "до " + end
+            current.map { tr("time.current") + $0 + tr("time.restarted") + end } ?? tr("time.untilLower") + end
         }
     }
 
@@ -520,9 +520,9 @@ struct SessionPresentation {
         guard state.mode == .normal || state.mode == .active, !sessionHasError, !checkingExpiry(at: now),
               minutes > 0, Voyager.presets.contains(minutes) else { return nil }
         let restart = selectedMinutes == minutes
-        let label = restart ? "Заново на " + Self.duration(minutes)
+        let label = restart ? tr("timer.restart") + Self.duration(minutes)
             : Duration.seconds(minutes * 60)
-                .formatted(.units(allowed: [.hours, .minutes], width: .wide).locale(Locale(identifier: "ru")))
+                .formatted(.units(allowed: [.hours, .minutes], width: .wide).locale(L10n.language.locale))
         let end = Self.projectedEnd(for: minutes, at: now)
         let current = restart ? deadline?.formatted(date: .omitted, time: .shortened) : nil
         return MenuTimer(label: label, end: end, current: current == end ? nil : current)
@@ -551,12 +551,12 @@ struct SessionPresentation {
         private var interval: String {
             let hours = abs(minutes) / 60
             let remainder = abs(minutes) % 60
-            if hours == 0 { return "\(remainder) мин" }
-            if remainder == 0 { return "\(hours) ч" }
-            return "\(hours) ч \(remainder) мин"
+            if hours == 0 { return tr("time.minutes", remainder) }
+            if remainder == 0 { return tr("time.hours", hours) }
+            return tr("time.interval", hours, remainder)
         }
 
-        var difference: String { "на " + interval + (minutes > 0 ? " позже" : " раньше") }
+        var difference: String { tr(minutes > 0 ? "time.later" : "time.earlier", interval) }
         var signedInterval: String { (minutes > 0 ? "+" : "−") + interval }
 
         // Two adjacent minute labels can be only a second apart.
@@ -564,10 +564,10 @@ struct SessionPresentation {
 
         var spokenDifference: String {
             let time = Duration.seconds(abs(minutes) * 60)
-                .formatted(.units(allowed: [.hours, .minutes], width: .wide).locale(Locale(identifier: "ru")))
+                .formatted(.units(allowed: [.hours, .minutes], width: .wide).locale(L10n.language.locale))
             // Russian uses the accusative after «на», including «1 час 21 минуту».
-            let interval = time.replacingOccurrences(of: "минута", with: "минуту")
-            return "на " + interval + (minutes > 0 ? " позже" : " раньше")
+            let interval = L10n.language == .russian ? time.replacingOccurrences(of: "минута", with: "минуту") : time
+            return tr(minutes > 0 ? "time.later" : "time.earlier", interval)
         }
     }
 
@@ -602,10 +602,9 @@ struct SessionPresentation {
 
     func actionLabel(for minutes: Int) -> String {
         if minutes == 0 {
-            if selectedMinutes == 0 { return "Без таймера" }
-            return state.mode == .active ? "Продолжить без таймера" : "Включить без таймера"
+            if selectedMinutes == 0 { return tr("timer.none") }
+            return state.mode == .active ? tr("timer.continue") : tr("timer.startUntimed")
         }
-        let verb = selectedMinutes == minutes ? "Перезапустить" : "Запустить"
-        return verb + " на " + Self.duration(minutes)
+        return tr(selectedMinutes == minutes ? "timer.restartFor" : "timer.startFor", Self.duration(minutes))
     }
 }

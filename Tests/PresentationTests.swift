@@ -1175,3 +1175,79 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(battery.powerSource, "От батареи")
     }
 }
+
+final class LocalizationTests: XCTestCase {
+    func testSystemRespectsLanguageOrderAndRegionWithEnglishFallback() {
+        let system = LanguagePreference.system
+        XCTAssertEqual(system.resolve(preferredLanguages: ["ru-RU", "en"]), .russian)
+        XCTAssertEqual(system.resolve(preferredLanguages: ["en-GB", "ru"]), .english)
+        XCTAssertEqual(system.resolve(preferredLanguages: ["fr-CA", "ru_KZ", "en-US"]), .russian)
+        XCTAssertEqual(system.resolve(preferredLanguages: ["fr", "it"]), .english)
+        XCTAssertEqual(system.resolve(preferredLanguages: []), .english)
+        XCTAssertEqual(LanguagePreference.russian.resolve(preferredLanguages: ["en-US"]), .russian)
+        XCTAssertEqual(LanguagePreference.english.resolve(preferredLanguages: ["ru-RU"]), .english)
+    }
+
+    func testCatalogsHaveTheSameKeysAndFormatArguments() throws {
+        func catalog(_ language: InterfaceLanguage) throws -> [String: String] {
+            let url = try XCTUnwrap(language.bundle.url(forResource: "Localizable", withExtension: "strings"))
+            let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil)
+            return try XCTUnwrap(plist as? [String: String])
+        }
+        let ru = try catalog(.russian)
+        let en = try catalog(.english)
+        XCTAssertFalse(ru.isEmpty)
+        XCTAssertEqual(Set(ru.keys), Set(en.keys))
+        for (key, source) in ru {
+            let translation = try XCTUnwrap(en[key])
+            XCTAssertFalse(translation.isEmpty, key)
+            XCTAssertNil(translation.firstMatch(of: #/[А-Яа-яЁё]/#), key)
+            let argument = #/%(?:ld|@|%)/#
+            XCTAssertEqual(source.matches(of: argument).map(\.output),
+                           translation.matches(of: argument).map(\.output), key)
+        }
+    }
+
+    func testSwitchingLanguageReusesRawSessionAndCompletion() {
+        let previous = L10n.language
+        defer { L10n.language = previous }
+        let finished = Snapshot(mode: .normal, message: Snapshot.AutomaticStop.timer.rawValue,
+                                sleepWarning: "macOS отклонила запрос на переход в сон.")
+        let session = SessionPresentation(state: finished)
+        L10n.language = .english
+        XCTAssertEqual(session.completion, .timer)
+        XCTAssertEqual(session.completionTitle, "Timer ended")
+        XCTAssertEqual(session.menuDescription(at: .now), "Timer ended. Sleep allowed. macOS declined the sleep request.")
+        XCTAssertEqual(SessionPresentation.duration(60), "1 hr")
+        XCTAssertEqual(SessionPresentation.duration(15), "15 min")
+        XCTAssertEqual(session.actionLabel(for: 15), "Start for 15 min")
+        XCTAssertEqual(SessionActivity.request(.threshold(25)).title, "Changing the threshold to 25%…")
+        let start = Date()
+        let speech = SessionPresentation.spokenRemaining(until: start.addingTimeInterval(3661), at: start)
+        for unit in ["1 hour", "1 minute", "1 second"] { XCTAssertTrue(speech.contains(unit), speech) }
+        L10n.language = .russian
+        XCTAssertEqual(session.completion, .timer)
+        XCTAssertEqual(session.completionTitle, "Таймер завершён")
+        XCTAssertEqual(session.sleepWarning, finished.sleepWarning)
+        XCTAssertEqual(session.state, finished)
+    }
+
+    func testBatteryMessagesPreserveValuesAndUnknownErrors() throws {
+        let previous = L10n.language
+        defer { L10n.language = previous }
+        L10n.language = .english
+        let low = Battery(onBattery: true, percent: 18)
+        let zero = Battery(onBattery: true, percent: 0)
+        XCTAssertEqual(L10n.diagnostic(try XCTUnwrap(low.startProblem(at: 20))),
+                       "Battery at 18%. Lower the threshold or plug in your Mac.")
+        XCTAssertEqual(L10n.diagnostic(try XCTUnwrap(zero.startProblem(at: 20))), "Battery at 0%. Plug in your Mac.")
+        XCTAssertEqual(L10n.diagnostic(try XCTUnwrap(low.unexpectedStop(at: 30))),
+                       "Your Mac is on battery power at 18%. Choosing 30% again will end the session immediately.")
+        let state = Snapshot(mode: .active, battery: .unknown, message: Battery.unknown.protectionIssue)
+        let presentation = SessionPresentation(state: state)
+        XCTAssertEqual(presentation.compactProtectionIssue, "Power source unknown. Protection unavailable.")
+        XCTAssertTrue(presentation.statusItemDescription(at: .now).contains("Battery protection is temporarily unavailable."))
+        let unknown = "macOS 42. Ошибка 17, 15% (%@)"
+        XCTAssertEqual(L10n.diagnostic(unknown), unknown)
+    }
+}

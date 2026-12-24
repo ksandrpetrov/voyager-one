@@ -33,6 +33,22 @@ final class VoyagerModel: ObservableObject {
     typealias MenuBarDisplay = AppVisibility.MenuBarDisplay
     let menuBarClock = MenuBarClock()
     private let preferences: UserDefaults?
+    private static let languageKey = "VoyagerOne.Language"
+    @Published var language: LanguagePreference = .system {
+        didSet {
+            guard language != oldValue else { return }
+            preferences?.set(language == .system ? nil : language.rawValue, forKey: Self.languageKey)
+            refreshLanguage()
+        }
+    }
+    @Published private(set) var resolvedLanguage: InterfaceLanguage = .russian
+
+    func refreshLanguage(preferredLanguages: [String] = Locale.preferredLanguages) {
+        let resolved = language.resolve(preferredLanguages: preferredLanguages)
+        L10n.language = resolved
+        if resolved != resolvedLanguage { resolvedLanguage = resolved }
+    }
+
     private static let displayKey = "VoyagerOne.MenuBarDisplay"
     private static let dockKey = "VoyagerOne.ShowInDock"
     private static let lidKey = "VoyagerOne.LidBehavior"
@@ -50,14 +66,14 @@ final class VoyagerModel: ObservableObject {
     }
 
     var lidHint: String {
-        if state.mode == .otherClient { return "Изменить режим можно в окне активного сеанса." }
-        if case .request(.changeLidBehavior) = activity { return "Ждём подтверждения от macOS…" }
-        if managed && !canChangeLidBehavior { return "Дождитесь проверки или завершите сеанс, чтобы сменить режим." }
-        if state.mode == .external { return "Сейчас сон отключён вне Voyager One. Выбор действует для новых сеансов." }
+        if state.mode == .otherClient { return tr("lid.other") }
+        if case .request(.changeLidBehavior) = activity { return tr("lid.wait") }
+        if managed && !canChangeLidBehavior { return tr("lid.waitHint") }
+        if state.mode == .external { return tr("lid.external") }
         if lidBehavior == .allowSleep {
-            return "Mac не уснёт от бездействия. С внешним монитором он может работать и с закрытой крышкой."
+            return tr("lid.openHelp")
         }
-        return "Во время сеанса Mac продолжит работать с закрытой крышкой."
+        return tr("lid.closedHelp")
     }
 
     func chooseLidBehavior(_ value: LidBehavior, from context: MenuContext) {
@@ -89,8 +105,8 @@ final class VoyagerModel: ObservableObject {
     private func setVisibility(_ next: AppVisibility) {
         guard next != visibility else { return }
         if showInDock != next.showInDock, applyDockVisibility?(next.showInDock) == false {
-            alertMessage = AlertMessage("Не удалось изменить видимость в Dock",
-                                        "macOS не применила изменение. Попробуйте ещё раз.")
+            alertMessage = AlertMessage(tr("error.dock"),
+                                        tr("error.apply"))
             return
         }
         visibility = next
@@ -101,12 +117,13 @@ final class VoyagerModel: ObservableObject {
     @Published private(set) var state = Snapshot()
     @Published private(set) var installation = Installation.missing
     // Installing the files and getting an answer over XPC are separate outcomes.
-    enum SetupResult: String {
-        case installed = "Служба установлена."
-        case updated = "Служба обновлена."
+    enum SetupResult {
+        case installed, updated
+
+        var title: String { tr(self == .installed ? "service.installed" : "service.updated") }
 
         var advice: String {
-            rawValue + " Проверьте раздел «Объекты входа и расширения» в настройках macOS."
+            title + tr("service.checkLogin")
         }
     }
     private(set) var setupAwaitingReply: SetupResult?
@@ -147,7 +164,8 @@ final class VoyagerModel: ObservableObject {
     @Published private var batteryAtEditStart: Battery?
     private var preferredThreshold: Int
     // A replacement XPC connection doesn't inherit the previous client's notices.
-    private(set) var interruptedSessionNotice: String?
+    private var interruption: String?
+    var interruptedSessionNotice: String? { interruption.map(L10n.diagnostic) }
     // Keep our timer through restoration. Only a confirmed expiry can enable Repeat.
     private var repeatCandidate: Int?
     private var lastCheck = -TimeInterval.infinity
@@ -160,26 +178,26 @@ final class VoyagerModel: ObservableObject {
 
         init(_ title: String, _ detail: String) {
             self.title = title
-            self.detail = detail
+            self.detail = L10n.diagnostic(detail)
         }
 
         init(for command: Command, detail: String, previousMinutes: Int? = nil) {
-            self.detail = detail
+            self.detail = L10n.diagnostic(detail)
             switch command {
-            case .begin(_, _, true): title = "Не удалось принять управление"
+            case .begin(_, _, true): title = tr("error.transfer")
             case .begin(let minutes, _, _), .beginOpenLid(let minutes, _), .changeDuration(let minutes):
                 if let previousMinutes, previousMinutes > 0 {
-                    if minutes == 0 { title = "Не удалось снять таймер" }
-                    else if minutes == previousMinutes { title = "Не удалось перезапустить таймер" }
-                    else { title = "Не удалось изменить таймер" }
+                    if minutes == 0 { title = tr("error.clearTimer") }
+                    else if minutes == previousMinutes { title = tr("error.restart") }
+                    else { title = tr("error.changeTimer") }
                 } else {
-                    title = minutes == 0 ? "Не удалось включить режим без таймера" : "Не удалось запустить таймер"
+                    title = minutes == 0 ? tr("error.startUntimed") : tr("error.startTimer")
                 }
-            case .threshold: title = "Не удалось изменить порог защиты"
-            case .changeLidBehavior: title = "Не удалось изменить режим сна"
-            case .allowExternalSleep: title = "Не удалось разрешить сон"
-            case .stop: title = "Завершение сеанса не подтверждено"
-            case .status: title = "Не удалось проверить режим сна"
+            case .threshold: title = tr("error.threshold")
+            case .changeLidBehavior: title = tr("error.mode")
+            case .allowExternalSleep: title = tr("error.allow")
+            case .stop: title = tr("error.stop")
+            case .status: title = tr("error.check")
             }
         }
     }
@@ -198,24 +216,24 @@ final class VoyagerModel: ObservableObject {
         }
         var title: String {
             switch self {
-            case .transfer: return "Передать управление сном?"
-            case .release: return "Разрешить Mac засыпать?"
-            case .remove: return "Удалить службу Voyager One?"
+            case .transfer: return tr("confirm.transfer")
+            case .release: return tr("confirm.allow")
+            case .remove: return tr("confirm.remove")
             case .install(let next, let update):
-                let operation = update ? "Обновить службу" : "Установить службу"
+                let operation = update ? tr("confirm.update") : tr("confirm.install")
                 switch next {
-                case .begin(_, _, true): return operation + " и принять управление\u{00a0}сном?"
-                case .begin(0, _, false): return operation + " и отключить сон?"
-                case .beginOpenLid(0, _): return operation + " и начать сеанс?"
-                case .begin(_, _, false), .beginOpenLid: return operation + " и запустить таймер?"
-                case .allowExternalSleep: return operation + " и разрешить сон?"
+                case .begin(_, _, true): return operation + tr("confirm.thenTransfer")
+                case .begin(0, _, false): return operation + tr("confirm.thenDisable")
+                case .beginOpenLid(0, _): return operation + tr("confirm.thenStart")
+                case .begin(_, _, false), .beginOpenLid: return operation + tr("confirm.thenTime")
+                case .allowExternalSleep: return operation + tr("confirm.thenAllow")
                 default: return operation + "?"
                 }
             }
         }
         private static func transferDetail(threshold: Int) -> String {
-            "Voyager\u{00a0}One начнёт сеанс без таймера и снимет запрет сна при выходе из приложения. " +
-            "При работе от батареи сеанс завершится на\u{00a0}\(threshold)% заряда."
+            tr("confirm.transferDetail") +
+            tr("confirm.cutoff", threshold)
         }
 
         /// The summary is tied to the command the person chose, even if a reading changes.
@@ -225,14 +243,14 @@ final class VoyagerModel: ObservableObject {
                 let threshold: Int
 
                 var spoken: String {
-                    let duration = minutes == 0 ? "Сеанс без таймера" : "Таймер на " + SessionPresentation.duration(minutes)
-                    return "\(duration). При работе от батареи сеанс завершится на\u{00a0}\(threshold)% заряда."
+                    let duration = minutes == 0 ? tr("session.untimed") : tr("setup.timer") + SessionPresentation.duration(minutes)
+                    return tr("setup.summary", duration, threshold)
                 }
             }
 
             let session: Session?
-            let permissions = "Служба работает с правами администратора. Для следующих сеансов пароль не нужен."
-            let removal = "Удалить службу можно в настройках."
+            let permissions = tr("setup.permissions")
+            let removal = tr("setup.removal")
         }
 
         var setup: Setup? {
@@ -246,8 +264,8 @@ final class VoyagerModel: ObservableObject {
         func introduction(for presentation: SessionPresentation) -> String {
             switch self {
             case .install(nil, let update) where presentation.state.mode == .external:
-                let operation = update ? "Обновление" : "Установка"
-                return presentation.externalStatus + ". \(operation) службы не снимет запрет сна. macOS запросит подтверждение."
+                let operation = update ? tr("setup.updating") : tr("setup.installing")
+                return presentation.externalStatus + tr("setup.external", operation)
             case .transfer, .release, .install(.begin(_, _, true), _), .install(.allowExternalSleep, _):
                 return presentation.externalStatus + ". " + message
             default: return message
@@ -271,41 +289,41 @@ final class VoyagerModel: ObservableObject {
             case .transfer(let threshold):
                 return Self.transferDetail(threshold: threshold)
             case .release:
-                return "Voyager\u{00a0}One снимет запрет сна. Mac сможет уснуть, даже если запрет нужен другой программе."
+                return tr("confirm.allowDetail")
             case .remove(let mode):
                 if mode == .external {
-                    return "После удаления службы сон останется отключённым. Чтобы разрешить сон через Voyager\u{00a0}One, потребуется снова установить службу. macOS запросит подтверждение."
+                    return tr("confirm.removeExternal")
                 }
                 if mode == .unknown {
-                    return "Не удалось проверить режим сна. Удаление службы не снимает запрет сна. macOS запросит подтверждение."
+                    return tr("confirm.removeUnknown")
                 }
-                return "macOS запросит подтверждение. Чтобы снова управлять сном, потребуется установить службу заново."
+                return tr("confirm.removeDetail")
             case .install(let next, let update):
                 switch next {
                 case .begin(_, _, true):
-                    return "macOS запросит подтверждение. При выходе из Voyager\u{00a0}One Mac снова сможет уснуть."
+                    return tr("confirm.takeOverDetail")
                 case .begin:
-                    return "Подтвердите запуск в\u{00a0}macOS. Сеанс продолжится и с закрытой крышкой."
+                    return tr("confirm.startClosed")
                 case .beginOpenLid:
-                    return "При открытой крышке Mac не уснёт от бездействия. Закрытие крышки разрешит сон."
+                    return tr("confirm.startOpen")
                 case .allowExternalSleep:
-                    return "После подтверждения в macOS приложение снимет запрет сна, даже если он нужен другой программе."
+                    return tr("confirm.releaseDetail")
                 default:
-                    let operation = update ? "обновление" : "установку"
-                    return "Подтвердите \(operation) в macOS. Настройки сна останутся без изменений."
+                    let operation = update ? tr("setup.update") : tr("setup.install")
+                    return tr("setup.confirm", operation)
                 }
             }
         }
         var button: String {
             switch self {
-            case .transfer: return "Передать управление"
-            case .release: return "Разрешить сон"
-            case .remove: return "Удалить"
+            case .transfer: return tr("action.transfer")
+            case .release: return tr("action.allow")
+            case .remove: return tr("action.remove")
             case .install(let next, let update):
-                let verb = update ? "Обновить" : "Установить"
-                if next == .allowExternalSleep { return verb + " и разрешить сон" }
-                if case .begin(_, _, true) = next { return verb + " и принять управление" }
-                if next?.start != nil { return verb + " и запустить" }
+                let verb = update ? tr("action.update") : tr("action.install")
+                if next == .allowExternalSleep { return verb + tr("action.thenAllow") }
+                if case .begin(_, _, true) = next { return verb + tr("action.thenTransfer") }
+                if next?.start != nil { return verb + tr("action.thenStart") }
                 return verb
             }
         }
@@ -315,6 +333,7 @@ final class VoyagerModel: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         preferences = defaults
+        language = defaults.string(forKey: Self.languageKey).flatMap(LanguagePreference.init(rawValue:)) ?? .system
         preferredLidBehavior = defaults.string(forKey: Self.lidKey).flatMap(LidBehavior.init(rawValue:)) ?? .keepAwake
         let display = defaults.string(forKey: Self.displayKey).flatMap(MenuBarDisplay.init(rawValue:)) ?? .icon
         visibility = AppVisibility(menuBar: display, showInDock: defaults.object(forKey: Self.dockKey) as? Bool ?? true)
@@ -322,12 +341,15 @@ final class VoyagerModel: ObservableObject {
         let level = Voyager.levels.contains(saved) ? saved : Voyager.defaultLevel
         preferredThreshold = level
         threshold = level
+        refreshLanguage()
     }
 
     #if VOYAGER_PREVIEWS
     init(preview: Snapshot, working: Bool, installation: Installation = .ready, retryState: RetryState = .idle,
          activity: SessionActivity? = nil, setupAwaitingReply: SetupResult? = nil) {
         preferences = nil
+        language = L10n.language == .russian ? .russian : .english
+        resolvedLanguage = L10n.language
         visibility = AppVisibility()
         preferredThreshold = Voyager.defaultLevel
         self.installation = installation
@@ -400,15 +422,15 @@ final class VoyagerModel: ObservableObject {
         // A locked journal during disconnect can still be our own lease. Only
         // replace its result when another owner or a specific outcome is known.
         if current.held || current.message != nil || installed == .otherUser {
-            interruptedSessionNotice = nil
+            interruption = nil
         } else if managed && command != .stop {
             // Losing the channel also ends our lease during a timer or threshold change.
             if installed == .unreachable {
-                interruptedSessionNotice = "Сеанс прерван при потере связи со службой."
+                interruption = "Сеанс прерван при потере связи со службой."
             } else if command == .status, installed != .ready || current.mode == .normal {
-                interruptedSessionNotice = "Сеанс прерван."
+                interruption = "Сеанс прерван."
             } else if case .changeDuration = command, current.mode == .normal {
-                interruptedSessionNotice = "Сеанс прерван."
+                interruption = "Сеанс прерван."
             }
         }
         // A drag that began on a running session must not become a change to
@@ -509,7 +531,7 @@ final class VoyagerModel: ObservableObject {
     // The slider previews a choice. The dashboard, session menu and restarts
     // must use the level last reported by the running session.
     var sessionThreshold: Int { managed ? state.threshold ?? preferredThreshold : threshold }
-    var startProblem: String? { state.battery.startProblem(at: sessionThreshold) }
+    var startProblem: String? { state.battery.startProblem(at: sessionThreshold).map(L10n.diagnostic) }
     var canStart: Bool {
         canChange && !presentation.sessionHasError && startProblem == nil &&
             (state.mode != .external || lidBehavior == .keepAwake)
@@ -539,8 +561,8 @@ final class VoyagerModel: ObservableObject {
     }
 
     var panelQuitTitle: String {
-        if case .request(let request) = activity, request.start != nil { return "Завершить сеанс и выйти" }
-        return state.needsStopBeforeQuit ? "Завершить сеанс и выйти" : "Выйти из Voyager One"
+        if case .request(let request) = activity, request.start != nil { return tr("action.endAndQuit") }
+        return state.needsStopBeforeQuit ? tr("action.endAndQuit") : tr("menu.quit")
     }
 
     // A menu can outlive a session, including a stop followed by a new timer
@@ -573,12 +595,12 @@ final class VoyagerModel: ObservableObject {
         let protectionWarning: String?
 
         var protectionTitle: String {
-            "Порог защиты батареи" + (threshold.map { " · \($0)%" } ?? "")
+            tr("threshold.title") + (threshold.map { " · \($0)%" } ?? "")
         }
     }
 
     var quickCommands: QuickCommands {
-        let duration = managed ? "Изменить длительность" : "Начать сеанс"
+        let duration = managed ? tr("action.duration") : tr("action.startSession")
         let external: [SessionPresentation.ExternalAction] = state.mode == .external && canChange
             ? (canStart ? SessionPresentation.ExternalAction.allCases : [.release]) : []
         return QuickCommands(heading: sessionMenuTitle, canStop: managed && canChange,
@@ -599,29 +621,29 @@ final class VoyagerModel: ObservableObject {
             return sessionMenuTitle
         }
         if state.battery.low(at: sessionThreshold), let charge = state.battery.percent {
-            return result + " · заряд \(charge)%"
+            return result + tr("menu.charge", charge)
         }
         return result + " · " + sessionMenuTitle
     }
 
     /// Keep the native menu useful even with both windows closed.
     var sessionMenuTitle: String {
-        if terminating { return "Завершаем работу…" }
+        if terminating { return tr("activity.quit") }
         if let activity { return pendingPreset?.title ?? activity.title }
-        if awaitingTimerResult { return "Проверяем режим сна…" }
-        if installation == .unreachable && state.mode == .external { return "Сон отключён · нет связи со службой" }
+        if awaitingTimerResult { return tr("activity.check") }
+        if installation == .unreachable && state.mode == .external { return tr("menu.disconnected") }
         if installation == .otherUser || installation == .unreachable { return installation.label }
         switch state.mode {
         case .normal, .active:
-            if presentation.sessionHasError { return "Проверяем режим сна…" }
-            if state.battery.onBattery == nil { return "Источник питания неизвестен" }
-            if state.battery.incomplete { return "Заряд неизвестен" }
+            if presentation.sessionHasError { return tr("activity.check") }
+            if state.battery.onBattery == nil { return tr("menu.powerUnknown") }
+            if state.battery.incomplete { return tr("power.noLevel") }
             if state.battery.low(at: sessionThreshold), let charge = state.battery.percent {
-                return "Заряд \(charge)% · порог \(sessionThreshold)%"
+                return tr("menu.battery", charge, sessionThreshold)
             }
             if let hint = setupHint(compact: true) { return hint }
             return managed ? presentation.menuDescription(at: .now) : presentation.headline
-        case .otherClient: return "Сеанс в другой копии Voyager One"
+        case .otherClient: return tr("menu.other")
         case .external: return presentation.externalStatus
         case .unknown, .recovering: return presentation.headline
         }
@@ -659,8 +681,8 @@ final class VoyagerModel: ObservableObject {
 
     func setupHint(compact: Bool = false) -> String? {
         switch installation {
-        case .missing: return compact ? "Запуск после установки службы" : "Сеанс начнётся после установки службы"
-        case .needsUpdate: return compact ? "Запуск после обновления службы" : "Сеанс начнётся после обновления службы"
+        case .missing: return compact ? tr("setup.afterInstall") : tr("setup.afterInstallDetail")
+        case .needsUpdate: return compact ? tr("setup.afterUpdate") : tr("setup.afterUpdateDetail")
         default: return nil
         }
     }
@@ -680,16 +702,17 @@ final class VoyagerModel: ObservableObject {
         if installation == .unreachable && (state.mode == .normal || state.mode == .external) { return nil }
         let block = installation != .otherUser && (state.mode == .normal || state.mode == .external)
             ? startProblem : nil
-        let message = state.message ?? (state.mode == .normal ? interruptedSessionNotice : nil)
+        let error = state.displayError
+        let message = state.displayMessage ?? (state.mode == .normal ? interruptedSessionNotice : nil)
         // A failed sleep-mode read and unavailable battery protection are
         // independent. Keep both visible until their respective readings recover.
         let showEvent = state.error == nil || state.mode == .external ||
             (presentation.sessionHasError && state.battery.incomplete)
-        let event = installation != .otherUser && showEvent && message != state.error ? message : nil
+        let event = installation != .otherUser && showEvent && message != error ? message : nil
         guard state.error != nil || event != nil || block != nil else { return nil }
         let warning = state.error != nil || block != nil || (state.held && state.battery.incomplete)
-        let showAdvice = block != nil && block != state.error && block != event
-        return Notice(error: state.error, event: event,
+        let showAdvice = block != nil && block != error && block != event
+        return Notice(error: error, event: event,
                       block: showAdvice ? presentation.startAdvice(at: sessionThreshold) : nil, warning: warning)
     }
 
@@ -722,7 +745,7 @@ final class VoyagerModel: ObservableObject {
     var connectionTitle: String {
         // The panorama already identifies an interrupted external session.
         if state.mode == .normal && interruptedSessionNotice != nil {
-            return "Сеанс прерван. Нет связи со службой"
+            return tr("connection.interruptedTitle")
         }
         return installation.label
     }
@@ -730,13 +753,13 @@ final class VoyagerModel: ObservableObject {
     var connectionHint: String {
         if let sessionActivity { return sessionActivity.title }
         if let setupAwaitingReply { return setupAwaitingReply.advice }
-        return suggestsServiceUpdate ? "В настройках нажмите «Обновить…»." : "Пробуем подключиться снова."
+        return suggestsServiceUpdate ? tr("connection.updateHint") : tr("connection.retry")
     }
 
     var connectionDetail: String {
         // This line appears below the service status in Settings.
-        let interrupted = interruptedSessionNotice == nil ? "" : "Сеанс прерван. "
-        return interrupted + (suggestsServiceUpdate ? "Попробуйте обновить службу." : connectionHint)
+        let interrupted = interruptedSessionNotice == nil ? "" : tr("connection.interruptedPrefix")
+        return interrupted + (suggestsServiceUpdate ? tr("connection.update") : connectionHint)
     }
 
     func retryCheck() {
@@ -803,13 +826,13 @@ final class VoyagerModel: ObservableObject {
 
     var thresholdHelp: String {
         if state.mode == .recovering {
-            return "При работе от батареи следующие сеансы завершатся при заряде \(sessionThreshold)% или ниже."
+            return tr("threshold.futureHint", sessionThreshold)
         }
         if state.mode == .external {
-            return "Защита не действует. Порог применяется только во время сеанса Voyager One."
+            return tr("threshold.external")
         }
-        return state.battery.protectionIssue ??
-            "При работе от батареи сеанс завершится, если заряд опустится до \(sessionThreshold)% или ниже."
+        return state.battery.protectionIssue.map(L10n.diagnostic) ??
+            tr("threshold.hint", sessionThreshold)
     }
 
     struct ProtectionHint {
@@ -830,23 +853,23 @@ final class VoyagerModel: ObservableObject {
     var protectionHint: ProtectionHint {
         let battery = state.battery
         if awaitingTimerResult && managed {
-            return ProtectionHint("Порог можно будет изменить после завершения сеанса.", false)
+            return ProtectionHint(tr("threshold.wait"), false)
         }
         if !showsThreshold {
-            return ProtectionHint(installation == .otherUser ? "Порог доступен только владельцу службы." :
-                "Порог текущего сеанса можно узнать в другой копии Voyager One.", false)
+            return ProtectionHint(installation == .otherUser ? tr("threshold.owner") :
+                tr("threshold.checkOther"), false)
         }
         if state.mode == .recovering { return ProtectionHint(thresholdHelp, false) }
         if managed || state.mode == .otherClient, let issue = battery.protectionIssue {
-            return ProtectionHint(issue, true)
+            return ProtectionHint(L10n.diagnostic(issue), true)
         }
         if state.mode == .otherClient {
-            return ProtectionHint("Чтобы изменить порог, откройте окно активного сеанса.", false)
+            return ProtectionHint(tr("threshold.changeOther"), false)
         }
         if managed {
             if changingThreshold, sessionThreshold != threshold {
-                let confirmed = "Последний подтверждённый порог — \(sessionThreshold)%."
-                if let error = state.error { return ProtectionHint(confirmed + "\n" + error, true) }
+                let confirmed = tr("threshold.confirmed", sessionThreshold)
+                if let error = state.displayError { return ProtectionHint(confirmed + "\n" + error, true) }
                 if let warning = presentation.protectionWarning {
                     return ProtectionHint(confirmed + "\n" + warning + ".", true)
                 }
@@ -854,40 +877,40 @@ final class VoyagerModel: ObservableObject {
             }
             let immediate = battery.low(at: threshold)
             let unplug = presentation.unplugWarning(at: threshold)
-            let advice = immediate ? "При таком пороге сеанс завершится сразу." :
+            let advice = immediate ? tr("threshold.immediate") :
                 unplug.map { $0 + "." } ?? presentation.cutoffAdvice
-            if let error = state.error {
+            if let error = state.displayError {
                 return ProtectionHint([error, advice].compactMap { $0 }.joined(separator: "\n"), true)
             }
             if let advice { return ProtectionHint(advice, immediate || unplug != nil) }
         } else if state.mode == .normal || state.mode == .external || (state.mode == .unknown && state.error != nil) {
             // The service section describes a failed read or connection. The
             // battery section can still explain what prevents the next start.
-            let event = state.mode == .normal && state.error == nil ? state.message : nil
+            let event = state.mode == .normal && state.error == nil ? state.displayMessage : nil
             if let block = presentation.startAdvice(at: sessionThreshold) {
                 if state.mode == .external {
-                    let context = battery.incomplete ? "Защита не действует. " :
-                        "Защита не действует. Передача управления недоступна.\n"
+                    let context = battery.incomplete ? tr("threshold.inactive") :
+                        tr("threshold.noTakeover")
                     return ProtectionHint(context + block, true)
                 }
                 return ProtectionHint(block, true, event: event)
             }
             // Settings may be the only open window when a session ends mid-drag.
             if let event, installation == .ready {
-                return ProtectionHint("Порог для следующих сеансов — \(threshold)%.", false, event: event)
+                return ProtectionHint(tr("threshold.next", threshold), false, event: event)
             }
         }
         if state.mode == .external {
             return ProtectionHint(thresholdHelp, state.interruptedSession || battery.low(at: threshold))
         }
-        return ProtectionHint("Защита срабатывает только при работе от батареи.", false)
+        return ProtectionHint(tr("threshold.onlyBattery"), false)
     }
 
-    static let ownerInstruction = "Попросите владельца службы разрешить сон в своей учётной записи."
+    static var ownerInstruction: String { tr("service.owner") }
 
     private static func ownerDetail(for snapshot: Snapshot) -> String {
         snapshot.interruptedSession
-            ? "Предыдущий сеанс прерван. " + ownerInstruction
+            ? tr("service.interrupted") + ownerInstruction
             : Installation.otherUser.detail
     }
 
@@ -902,15 +925,15 @@ final class VoyagerModel: ObservableObject {
     var recoveryLink: RecoveryLink? {
         guard !terminating, !working, installation != .otherUser else { return nil }
         if state.interruptedSession, installation != .unreachable {
-            return RecoveryLink(message: presentation.externalStatus + ". Выберите «Разрешить сон…».",
-                                title: "Открыть главное окно")
+            return RecoveryLink(message: presentation.externalStatus + tr("service.allowHint"),
+                                title: tr("action.mainWindow"))
         }
-        if state.mode == .unknown, let error = state.error {
-            return RecoveryLink(message: error, title: "Открыть окно для повторной проверки")
+        if state.mode == .unknown, let error = state.displayError {
+            return RecoveryLink(message: error, title: tr("action.recheck"))
         }
         if state.mode == .recovering {
-            return RecoveryLink(message: "Сеанс завершается. Проверяем, разрешён ли сон.",
-                                title: "Открыть окно для повторной проверки")
+            return RecoveryLink(message: tr("service.ending"),
+                                title: tr("action.recheck"))
         }
         return nil
     }
@@ -919,43 +942,43 @@ final class VoyagerModel: ObservableObject {
     /// presenting another client's session or a stale deadline as our own.
     var settingsSleepTitle: String {
         guard installation == .ready, state.error == nil, !terminating, !awaitingTimerResult,
-              state.mode == .normal || managed else { return "Управление сном" }
-        if managed, lidBehavior == .allowSleep { return presentation.timerTitle ?? "Сеанс без таймера" }
+              state.mode == .normal || managed else { return tr("settings.sleep") }
+        if managed, lidBehavior == .allowSleep { return presentation.timerTitle ?? tr("session.untimed") }
         return presentation.menuDescription
     }
 
     var serviceDetail: String {
-        if terminating { return "Завершаем работу Voyager One…" }
+        if terminating { return tr("activity.quitting") }
         if let sessionActivity { return pendingPreset?.title ?? sessionActivity.title }
-        if awaitingTimerResult && managed { return "Время вышло. Проверяем, завершён ли сеанс." }
+        if awaitingTimerResult && managed { return tr("activity.expired") }
         if installation == .otherUser { return Self.ownerDetail(for: state) }
         if let link = recoveryLink { return link.message + " " + link.help }
         switch state.mode {
         case .active:
             // The battery section already explains which reading is unavailable.
-            if state.battery.incomplete, let error = state.error { return error }
-            return "Чтобы удалить службу, сначала завершите сеанс."
+            if state.battery.incomplete, let error = state.displayError { return error }
+            return tr("service.endFirst")
         case .normal where installation == .ready:
             return presentation.sleepWarning ?? interruptedSessionNotice ?? installation.detail
         case .normal where installation == .unreachable:
             return connectionDetail
         case .normal where interruptedSessionNotice != nil:
-            let action = installation == .missing ? "установите" : "обновите"
-            return "Сеанс прерван. Сон разрешён. Для нового сеанса \(action) службу."
+            let action = installation == .missing ? tr("service.installVerb") : tr("service.updateVerb")
+            return tr("service.restart", action)
         case .external:
             let status = presentation.externalStatus + ". "
             if installation == .unreachable {
                 if let setupAwaitingReply { return status + setupAwaitingReply.advice }
-                return status + "Если связь не восстановится, обновите службу."
+                return status + tr("service.reconnect")
             }
             switch installation {
-            case .missing: return status + "Установка службы не снимет запрет."
-            case .needsUpdate: return status + "Обновление службы не снимет запрет."
-            default: return status + "Удаление службы не снимет запрет."
+            case .missing: return status + tr("service.installExternal")
+            case .needsUpdate: return status + tr("service.updateExternal")
+            default: return status + tr("service.removeExternal")
             }
-        case .unknown: return "Проверяем режим сна…"
-        case .otherClient: return "Чтобы настроить службу, завершите сеанс в другой копии."
-        case .recovering: return "Дождитесь восстановления сна, чтобы изменить настройки службы."
+        case .unknown: return tr("activity.check")
+        case .otherClient: return tr("service.other")
+        case .recovering: return tr("service.wait")
         default: return installation.detail
         }
     }
@@ -1016,7 +1039,7 @@ final class VoyagerModel: ObservableObject {
         if preventImmediateStop {
             if let reason = MacPower.battery().unexpectedStop(at: threshold) {
                 threshold = sessionThreshold
-                alertMessage = AlertMessage("Порог не изменён", reason)
+                alertMessage = AlertMessage(tr("error.thresholdUnchanged"), reason)
                 refresh()
                 return
             }
@@ -1055,13 +1078,13 @@ final class VoyagerModel: ObservableObject {
         if installation == .otherUser {
             alertMessage = AlertMessage(installation.label, serviceDetail)
         } else if state.mode == .otherClient {
-            alertMessage = AlertMessage("Сеанс уже запущен в другой копии Voyager One", "Завершите его в той копии и повторите действие.")
+            alertMessage = AlertMessage(tr("error.otherSession"), tr("error.endOther"))
         } else if state.mode == .recovering {
-            alertMessage = AlertMessage("Восстановление сна ещё идёт", "Дождитесь завершения и повторите действие.")
+            alertMessage = AlertMessage(tr("error.restoring"), tr("error.wait"))
         } else if state.mode == .external && confirmationInvalidated {
-            alertMessage = AlertMessage("Сон по-прежнему отключён", "Пока окно было открыто, режим сна или служба изменились. Проверьте, нужен ли запрет, и повторите действие.")
+            alertMessage = AlertMessage(tr("error.disabled"), tr("error.sleepChanged"))
         } else {
-            alertMessage = AlertMessage("Состояние службы или сеанса изменилось", "Проверьте его и повторите действие.")
+            alertMessage = AlertMessage(tr("error.serviceChanged"), tr("error.tryAgain"))
         }
     }
 
@@ -1071,7 +1094,7 @@ final class VoyagerModel: ObservableObject {
         switch action {
         case .transfer, .release:
             guard state.mode == .external else {
-                if state.mode == .normal { alertMessage = AlertMessage("Запрет сна уже снят", "Mac может засыпать.") }
+                if state.mode == .normal { alertMessage = AlertMessage(tr("error.alreadyAllowed"), tr("error.canSleep")) }
                 else { changedConfirmation() }
                 return
             }
@@ -1079,7 +1102,7 @@ final class VoyagerModel: ObservableObject {
             if case .transfer(let level) = action {
                 guard lidBehavior == .keepAwake else { changedConfirmation(); return }
                 if let problem = state.battery.startProblem(at: level) {
-                    alertMessage = AlertMessage("Нельзя принять управление", problem)
+                    alertMessage = AlertMessage(tr("error.cannotTransfer"), problem)
                     return
                 }
                 perform(.begin(minutes: 0, threshold: level, takeOver: true))
@@ -1090,7 +1113,7 @@ final class VoyagerModel: ObservableObject {
             guard (update ? installation.offersUpdate : installation == .missing),
                   installation != .unreachable || next == nil else {
                 if installation == .ready, state.mode == .normal, next?.start?.takeOver == false {
-                    alertMessage = AlertMessage("Служба уже установлена", "Сеанс не запущен. Выберите длительность ещё раз.")
+                    alertMessage = AlertMessage(tr("error.alreadyInstalled"), tr("error.noSession"))
                 } else if installation != .ready || next != nil { changedConfirmation() }
                 return
             }
@@ -1098,7 +1121,7 @@ final class VoyagerModel: ObservableObject {
                 guard start.lid == lidBehavior else { changedConfirmation(); return }
                 if !start.takeOver && state.mode == .external {
                     if start.lid == .allowSleep { changedConfirmation(); return }
-                    alertMessage = AlertMessage("Сон уже отключён вне Voyager One", "Чтобы управлять сеансом, выберите «Передать управление».")
+                    alertMessage = AlertMessage(tr("error.external"), tr("error.takeOver"))
                     return
                 }
                 guard state.mode == (start.takeOver ? .external : .normal) else { changedConfirmation(); return }
@@ -1121,8 +1144,8 @@ final class VoyagerModel: ObservableObject {
     }
 
     private static func configurationChanged(install: Bool) -> AlertMessage {
-        AlertMessage(install ? "Настройка службы отменена" : "Служба не удалена",
-                     "Состояние службы или режим сна изменились. Проверьте настройки и повторите действие.")
+        AlertMessage(install ? tr("error.setupCancelled") : tr("error.notRemoved"),
+                     tr("error.settingsChanged"))
     }
 
     // The last poll may predate the change, even for an immediately accepted sheet.
@@ -1177,15 +1200,15 @@ final class VoyagerModel: ObservableObject {
             } catch is CancellationError {
                 // Cancelling the system prompt is a normal way out, not an error.
             } catch {
-                let verb = install ? (installation.offersUpdate ? "обновить" : "установить") : "удалить"
-                failure = AlertMessage("Не удалось \(verb) службу", error.localizedDescription)
+                let verb = install ? (installation.offersUpdate ? tr("error.updateVerb") : tr("error.installVerb")) : tr("error.removeVerb")
+                failure = AlertMessage(tr("error.service", verb), error.localizedDescription)
             }
             finishOperation(failure)
         }
     }
 
     private var retainedThresholdDetail: String {
-        "Для следующих сеансов сохранён прежний порог \(preferredThreshold)%."
+        tr("error.keptThreshold", preferredThreshold)
     }
 
     // Both an app sheet and the system authorization prompt can outlive the
@@ -1196,19 +1219,19 @@ final class VoyagerModel: ObservableObject {
         if current == .otherUser { return AlertMessage(current.label, Self.ownerDetail(for: local)) }
         guard current == .ready, state.mode == .external, state.sameSleepContext(as: local) else {
             if local.mode == .normal {
-                return AlertMessage("Запрет сна уже снят", "Mac может засыпать.")
+                return AlertMessage(tr("error.alreadyAllowed"), tr("error.canSleep"))
             }
             if local.mode == .otherClient {
-                return AlertMessage("Сеанс запущен в другой копии Voyager One", "Откройте её, чтобы управлять сеансом.")
+                return AlertMessage(tr("status.runningElsewhere"), tr("error.openOther"))
             }
             if current == .ready, local.mode == .external {
                 let detail = local.interruptedSession
-                    ? "Обнаружен прерванный сеанс. Сон по-прежнему отключён."
-                    : "Запрет сна больше не связан с прерванным сеансом."
-                return AlertMessage(for: command, detail: detail + " Проверьте, нужно ли снимать запрет.")
+                    ? tr("error.interrupted")
+                    : tr("error.unrelated")
+                return AlertMessage(for: command, detail: detail + tr("error.checkSleep"))
             }
             return AlertMessage(for: command, detail: local.error ??
-                "Состояние службы или режим сна изменились. Проверьте текущее состояние и повторите действие.")
+                tr("error.checkStatus"))
         }
         if case .begin(_, let level, _) = command, let problem = local.battery.startProblem(at: level) {
             return AlertMessage(for: command, detail: problem)
@@ -1231,23 +1254,23 @@ final class VoyagerModel: ObservableObject {
                 // A failed edit doesn't block Quit if the service has already
                 // confirmed that our session ended and sleep is allowed.
                 if terminating, previousMinutes != nil, snapshot.mode == .normal { return nil }
-                var detail = problem
+                var detail = L10n.diagnostic(problem)
                 if case .threshold = command, snapshot.mode == .normal {
                     if let reason = snapshot.message, Snapshot.AutomaticStop(rawValue: reason) != nil {
-                        detail = reason
+                        detail = L10n.diagnostic(reason)
                     }
                     detail += "\n\n" + retainedThresholdDetail
                 } else if case .changeLidBehavior = command, snapshot.mode == .normal {
-                    detail = (snapshot.message ?? problem) + "\n\nСеанс завершён. Сохранён прежний режим."
+                    detail = L10n.diagnostic(snapshot.message ?? problem) + tr("error.keptMode")
                 } else if case .changeDuration = command, snapshot.mode == .normal {
                     let advice = presentation.startAdvice(at: sessionThreshold)
-                        ?? "Чтобы начать новый сеанс, выберите длительность ещё раз."
-                    detail = (snapshot.message ?? problem) + " " + advice
+                        ?? tr("error.chooseAgain")
+                    detail = L10n.diagnostic(snapshot.message ?? problem) + " " + advice
                 } else if case .changeDuration = command, snapshot.mode == .active {
                     if let end = snapshot.endsAt, end > .now {
-                        detail += "\n\nТаймер продолжает отсчёт."
+                        detail += tr("error.timerContinues")
                     } else if snapshot.minutes == 0 {
-                        detail += "\n\nСеанс без таймера продолжается."
+                        detail += tr("error.sessionContinues")
                     }
                 }
                 return AlertMessage(for: command, detail: detail, previousMinutes: previousMinutes)
@@ -1259,9 +1282,9 @@ final class VoyagerModel: ObservableObject {
             controller.close()
             let problem = error.localizedDescription
             receive(Snapshot(battery: state.battery, error: problem), installation: .unreachable, for: command)
-            var detail = problem
+            var detail = L10n.diagnostic(problem)
             if previousMinutes != nil {
-                detail += "\n\nПри потере связи служба завершает сеанс. Проверяем состояние сна."
+                detail += tr("error.connectionLost")
             }
             if case .threshold = command { detail += "\n\n" + retainedThresholdDetail }
             return AlertMessage(for: command, detail: detail, previousMinutes: previousMinutes)
@@ -1342,12 +1365,12 @@ final class VoyagerModel: ObservableObject {
             }
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = "Завершение сеанса не подтверждено"
-            alert.informativeText = stopped.error ?? "Проверьте состояние сна."
-            let stay = alert.addButton(withTitle: "Остаться")
+            alert.messageText = tr("error.stop")
+            alert.informativeText = stopped.displayError ?? tr("error.checkStatusHint")
+            let stay = alert.addButton(withTitle: tr("action.stay"))
             if stopped.mode == .recovering {
-                alert.informativeText += "\n\nЕсли выйти сейчас, Mac может не уснуть. Служба может продолжить восстановление после выхода."
-                let quit = alert.addButton(withTitle: "Всё равно выйти")
+                alert.informativeText += tr("error.quitWarning")
+                let quit = alert.addButton(withTitle: tr("action.quitAnyway"))
                 quit.hasDestructiveAction = true
             }
             let escape = alert.handleEscape(with: stay)

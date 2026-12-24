@@ -4,7 +4,11 @@ Voyager One не даёт Mac уснуть, пока на нём работае�
 
 **[Скачать Voyager One для Mac (.zip)](https://github.com/ksandrpetrov/voyager-one/releases/latest/download/Voyager-One-Mac.zip)** · [Все версии](https://github.com/ksandrpetrov/voyager-one/releases)
 
-macOS 15 и новее · Apple Silicon и Intel · Интерфейс на русском языке
+macOS 15 и новее · Apple Silicon и Intel
+
+Начиная с версии **1.0.5** Voyager One поддерживает русский и английский языки. По умолчанию приложение следует настройкам macOS. Выбрать язык вручную можно в **Настройки → Интерфейс → Язык** (⌘,). В архиве версии 1.0.4 доступен только русский.
+
+**English** · Starting with version 1.0.5, Voyager One follows your macOS language preferences. Press **⌘,** and choose **Settings → Interface → Language** to switch languages. In Russian, look for **Язык** and choose **English**.
 
 <p align="center">
   <picture>

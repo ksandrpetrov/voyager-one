@@ -4,6 +4,83 @@
 	classes = {};
 	objectVersion = 56;
 	objects = {
+		000000000000000000000060 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Localization.swift;
+			sourceTree = "<group>";
+		};
+		000000000000000000000061 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000060;
+		};
+		000000000000000000000062 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000060;
+		};
+		000000000000000000000063 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.strings;
+			name = ru;
+			path = "ru.lproj/Localizable.strings";
+			sourceTree = "<group>";
+		};
+		000000000000000000000064 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.strings;
+			name = en;
+			path = "en.lproj/Localizable.strings";
+			sourceTree = "<group>";
+		};
+		000000000000000000000065 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.strings;
+			name = en;
+			path = "en.lproj/Service.strings";
+			sourceTree = "<group>";
+		};
+		000000000000000000000066 = {
+			isa = PBXVariantGroup;
+			children = (
+				000000000000000000000063,
+				000000000000000000000064,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+		000000000000000000000067 = {
+			isa = PBXVariantGroup;
+			children = (
+				000000000000000000000065,
+			);
+			name = Service.strings;
+			sourceTree = "<group>";
+		};
+		000000000000000000000068 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000066;
+		};
+		000000000000000000000069 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000067;
+		};
+		00000000000000000000006A = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000066;
+		};
+		00000000000000000000006B = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000067;
+		};
+		00000000000000000000006C = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				00000000000000000000006A,
+				00000000000000000000006B,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		00000000000000000000005B = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -112,6 +189,9 @@
 				00000000000000000000000B,
 				000000000000000000000050,
 				000000000000000000000054,
+				000000000000000000000060,
+				000000000000000000000066,
+				000000000000000000000067,
 				00000000000000000000005D,
 			);
 			name = "Shared";
@@ -320,8 +400,8 @@
 				ENABLE_USER_SCRIPT_SANDBOXING = "YES";
 				ENABLE_DEBUG_DYLIB = "NO";
 				ONLY_ACTIVE_ARCH = "YES";
-				CURRENT_PROJECT_VERSION = "5";
-				MARKETING_VERSION = "1.0.4";
+				CURRENT_PROJECT_VERSION = "6";
+				MARKETING_VERSION = "1.0.5";
 				DEAD_CODE_STRIPPING = "YES";
 				SUPPORTED_PLATFORMS = "macosx";
 				SWIFT_EMIT_LOC_STRINGS = "NO";
@@ -350,8 +430,8 @@
 				ENABLE_USER_SCRIPT_SANDBOXING = "YES";
 				ENABLE_DEBUG_DYLIB = "NO";
 				ONLY_ACTIVE_ARCH = "YES";
-				CURRENT_PROJECT_VERSION = "5";
-				MARKETING_VERSION = "1.0.4";
+				CURRENT_PROJECT_VERSION = "6";
+				MARKETING_VERSION = "1.0.5";
 				DEAD_CODE_STRIPPING = "YES";
 				SUPPORTED_PLATFORMS = "macosx";
 				SWIFT_EMIT_LOC_STRINGS = "NO";
@@ -506,6 +586,8 @@
 				000000000000000000000031,
 				000000000000000000000032,
 				000000000000000000000033,
+				000000000000000000000068,
+				000000000000000000000069,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -580,6 +662,7 @@
 				00000000000000000000003E,
 				00000000000000000000003F,
 				000000000000000000000056,
+				000000000000000000000061,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -700,6 +783,7 @@
 				000000000000000000000052,
 				00000000000000000000005F,
 				000000000000000000000057,
+				000000000000000000000062,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -715,6 +799,7 @@
 			buildPhases = (
 				000000000000000000000048,
 				00000000000000000000004F,
+				00000000000000000000006C,
 			);
 			buildRules = ();
 			dependencies = ();

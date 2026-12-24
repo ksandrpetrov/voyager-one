@@ -8,21 +8,21 @@ enum Installation: Equatable {
 
     var label: String {
         switch self {
-        case .missing: return "Служба не установлена"
-        case .needsUpdate: return "Проверьте службу"
-        case .unreachable: return "Нет связи со службой"
-        case .ready: return "Служба установлена"
-        case .otherUser: return "Службу установил другой пользователь"
+        case .missing: return tr("service.missing")
+        case .needsUpdate: return tr("service.check")
+        case .unreachable: return tr("service.offline")
+        case .ready: return tr("service.ready")
+        case .otherUser: return tr("service.otherUser")
         }
     }
 
     var detail: String {
         switch self {
-        case .missing: return "Один раз подтвердите установку в macOS. Дальше сеансы будут запускаться без пароля."
-        case .needsUpdate: return "Служба недоступна или установлена для другой сборки. Для обновления понадобится подтверждение macOS."
-        case .unreachable: return "Пробуем подключиться снова. Если связь не восстановится, обновите службу."
-        case .ready: return "Сеансы запускаются без пароля."
-        case .otherUser: return "Чтобы управлять сном из этой учётной записи, попросите владельца службы удалить её в настройках Voyager One."
+        case .missing: return tr("service.installDetail")
+        case .needsUpdate: return tr("service.updateDetail")
+        case .unreachable: return tr("service.offlineDetail")
+        case .ready: return tr("service.readyDetail")
+        case .otherUser: return tr("service.otherDetail")
         }
     }
 }
@@ -90,8 +90,8 @@ enum Installer {
           do shell script (item 1 of argv) with administrator privileges with prompt (item 2 of argv)
         end run
         """
-        let purpose = install ? "Установить службу Voyager One для управления сном этого Mac."
-                              : "Удалить службу управления сном Voyager One с этого Mac."
+        let purpose = install ? tr("authorize.install")
+                              : tr("authorize.remove")
         let result = try Tool.run("/usr/bin/osascript", ["-e", appleScript, script, purpose], timeout: 180)
         guard result.status == 0 else {
             if result.output.contains("(-128)") { throw CancellationError() }

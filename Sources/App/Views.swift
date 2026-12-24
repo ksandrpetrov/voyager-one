@@ -63,9 +63,9 @@ private struct Panorama: View {
         let hasMinutes = hasHours || clock.minutes > 0
         let size: CGFloat = hasHours ? (compact ? 27 : 39) : (compact ? 32 : 46)
         return HStack(alignment: .firstTextBaseline, spacing: compact ? 7 : 10) {
-            if hasHours { amount(clock.hours, "ч") }
-            if hasMinutes { amount(clock.minutes, "мин", pad: hasHours) }
-            amount(clock.seconds, "с", pad: hasMinutes)
+            if hasHours { amount(clock.hours, tr("unit.hour")) }
+            if hasMinutes { amount(clock.minutes, tr("unit.minute"), pad: hasHours) }
+            amount(clock.seconds, tr("unit.second"), pad: hasMinutes)
         }
         .font(.system(size: size, weight: .semibold, design: .rounded))
         .monospacedDigit()
@@ -94,7 +94,7 @@ private struct Panorama: View {
 
     private var sessionTitle: String {
         if let title = presentation.timerTitle ?? completionTitle ?? presentation.externalContext { return title }
-        if presentation.selectedMinutes == 0 && !presentation.sessionHasError { return "Без таймера" }
+        if presentation.selectedMinutes == 0 && !presentation.sessionHasError { return tr("timer.none") }
         return "Voyager One"
     }
 
@@ -106,14 +106,14 @@ private struct Panorama: View {
                 Image(systemName: elapsed ? "clock" : presentation.statusSymbol)
                     .foregroundStyle(!elapsed && presentation.scene == .sunrise ? sunlight : .white)
                     .accessibilityHidden(true)
-                Text(elapsed ? "Проверяем режим сна" : sessionTitle).monospacedDigit()
+                Text(elapsed ? tr("status.checkSleep") : sessionTitle).monospacedDigit()
             }
             .font((compact ? Font.callout : .body).weight(.medium))
             .foregroundStyle(Color(white: 0.95))
             if let end = presentation.deadline, let clock {
                 countdown(clock, until: end, at: now)
             } else {
-                Text(elapsed ? "Время вышло" : presentation.headline)
+                Text(elapsed ? tr("timer.timeUp") : presentation.headline)
                     .font(.system(size: compact ? 21 : 29, weight: .semibold))
             }
         }
@@ -183,7 +183,7 @@ private struct ProtectionMenu: NSViewRepresentable {
 
     private var title: String {
         compact || model.state.mode == .external || model.state.mode == .recovering || model.state.battery.incomplete
-            ? "Порог \(model.sessionThreshold)%" : "Защита при \(model.sessionThreshold)%"
+            ? tr("threshold.short", model.sessionThreshold) : tr("threshold.protectAt", model.sessionThreshold)
     }
 
     func makeNSView(context: Context) -> ThresholdButton {
@@ -200,7 +200,7 @@ private struct ProtectionMenu: NSViewRepresentable {
             let label = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             label.image = NSImage(systemSymbolName: "shield", accessibilityDescription: nil)
             cell.menuItem = label
-            cell.setAccessibilityLabel("Порог защиты батареи")
+            cell.setAccessibilityLabel(tr("threshold.title"))
         }
         for value in VoyagerModel.thresholdOptions {
             let item = NSMenuItem(title: model.thresholdLabel(for: value), action: #selector(ThresholdButton.selectLevel(_:)),
@@ -227,7 +227,7 @@ private struct ProtectionMenu: NSViewRepresentable {
         let value = model.sessionThreshold
         (button.cell as? NSPopUpButtonCell)?.menuItem?.title = title
         if button.selectedTag() != value { button.selectItem(withTag: value) }
-        button.cell?.setAccessibilityValue("\(value) процентов" as NSString)
+        button.cell?.setAccessibilityValue(tr("threshold.percent", value) as NSString)
         let warning = model.menuProtectionWarning
         if button.showsWarning != (warning != nil) {
             button.showsWarning = warning != nil
@@ -298,7 +298,7 @@ private struct PendingThreshold: View {
         .fixedSize()
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isStaticText)
-        .accessibilityLabel("Порог защиты батареи. Сейчас \(current) процентов. Меняем на \(requested) процентов.")
+        .accessibilityLabel(tr("threshold.changingSpoken", current, requested))
     }
 }
 
@@ -313,7 +313,7 @@ private struct PowerLine: View {
             if model.presentation.readingSleepMode && model.state.battery == .unknown {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small).accessibilityHidden(true)
-                    Text("Получаем настройки сна от macOS…").font(.callout)
+                    Text(tr("status.reading")).font(.callout)
                 }
                 .foregroundStyle(colors.secondary)
             } else {
@@ -343,8 +343,8 @@ private struct PowerLine: View {
             if !compact {
                 Button(action: settings) {
                     ViewThatFits(in: .horizontal) {
-                        Label("Настройки…", systemImage: "gearshape").font(.body.weight(.medium)).fixedSize()
-                        Text("Настройки…").font(.body).fixedSize()
+                        Label(tr("action.settings"), systemImage: "gearshape").font(.body.weight(.medium)).fixedSize()
+                        Text(tr("action.settings")).font(.body).fixedSize()
                         Image(systemName: "gearshape").font(.title2).frame(width: 30)
                     }
                     .frame(minHeight: 30)
@@ -354,7 +354,7 @@ private struct PowerLine: View {
                 .keyboardAction(settings, tabStop: !model.presentation.readingSleepMode)
                 .modifier(SettingsFocus(colors: colors, outset: 4))
                 .foregroundStyle(model.suggestsServiceUpdate ? colors.accent : colors.secondary)
-                .accessibilityLabel("Настройки").help("Настройки (⌘,)")
+                .accessibilityLabel(tr("settings.title")).help(tr("settings.shortcut"))
             }
         }
     }
@@ -485,8 +485,8 @@ struct Dashboard: View {
                 if let openWindow {
                     Divider()
                     VStack(spacing: 0) {
-                        PanelAction(title: "Открыть окно", icon: "macwindow", key: "1", colors: colors, action: openWindow)
-                        PanelAction(title: "Настройки…", icon: "gearshape", key: ",", colors: colors,
+                        PanelAction(title: tr("action.openWindow"), icon: "macwindow", key: "1", colors: colors, action: openWindow)
+                        PanelAction(title: tr("action.settings"), icon: "gearshape", key: ",", colors: colors,
                                     suggested: model.suggestsServiceUpdate, action: settings)
                         Divider().padding(.vertical, 4)
                         PanelAction(title: model.panelQuitTitle, icon: "power", key: "Q", colors: colors) {
@@ -543,9 +543,9 @@ struct ServiceSetupDetails: View {
         VStack(alignment: .leading, spacing: 9) {
             if let session = setup.session {
                 VStack(spacing: 9) {
-                    row("Длительность", symbol: session.minutes == 0 ? "infinity" : "timer",
+                    row(tr("timer.duration"), symbol: session.minutes == 0 ? "infinity" : "timer",
                         value: SessionPresentation.duration(session.minutes))
-                    row("От батареи", symbol: "shield", value: "До \(session.threshold)% заряда")
+                    row(tr("power.battery"), symbol: "shield", value: tr("setup.battery", session.threshold))
                 }
                 .accessibilityRepresentation { Text(session.spoken) }
                 Divider()
@@ -595,7 +595,7 @@ struct SettingsFocus: ViewModifier {
     }
 }
 
-private struct IconSettings: View {
+private struct InterfaceSettings: View {
     @ObservedObject var model: VoyagerModel
     let colors: Palette
     @State private var hoveringDock = false
@@ -612,16 +612,16 @@ private struct IconSettings: View {
 
     private var menuBar: some View {
         HStack(spacing: 10) {
-            title("В строке меню", symbol: "rectangle.topthird.inset.filled")
+            title(tr("icon.menuBar"), symbol: "rectangle.topthird.inset.filled")
                 .fixedSize().accessibilityHidden(true)
-            Picker("В строке меню", selection: $model.menuBarDisplay) {
-                Text("Значок").tag(VoyagerModel.MenuBarDisplay.icon)
-                    .help("Показывать значок без обратного отсчёта.")
-                Text("С отсчётом").tag(VoyagerModel.MenuBarDisplay.countdown)
-                    .help("Добавлять оставшееся время к значку, когда запущен таймер.")
-                Text("Скрыт").tag(VoyagerModel.MenuBarDisplay.hidden)
-                    .help(model.showInDock ? "Значок останется только в Dock." :
-                            "Значок переместится из строки меню в Dock.")
+            Picker(tr("icon.menuBar"), selection: $model.menuBarDisplay) {
+                Text(tr("icon.only")).tag(VoyagerModel.MenuBarDisplay.icon)
+                    .help(tr("icon.onlyHint"))
+                Text(tr("icon.countdown")).tag(VoyagerModel.MenuBarDisplay.countdown)
+                    .help(tr("icon.timerHint"))
+                Text(tr("icon.hidden")).tag(VoyagerModel.MenuBarDisplay.hidden)
+                    .help(model.showInDock ? tr("icon.dockOnlyHint") :
+                            tr("icon.moveHint"))
             }
             .pickerStyle(.segmented)
             .tint(colors.fill)
@@ -642,7 +642,7 @@ private struct IconSettings: View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         return Toggle(isOn: $model.showInDock) {
             HStack(spacing: 0) {
-                title("Показывать в Dock", symbol: "rectangle.bottomthird.inset.filled")
+                title(tr("icon.showDock"), symbol: "rectangle.bottomthird.inset.filled")
                 Spacer(minLength: 0)
             }
             .accessibilityHidden(true)
@@ -658,7 +658,7 @@ private struct IconSettings: View {
         .onDisappear { hoveringDock = false }
         .keyboardAction { model.showInDock.toggle() }
         .modifier(SettingsFocus(colors: colors))
-        .accessibilityLabel("Показывать в Dock")
+        .accessibilityLabel(tr("icon.showDock"))
         .help(model.visibility.dockHint)
         .accessibilityHint(model.visibility.dockHint)
         .padding(.horizontal, -6)
@@ -667,18 +667,27 @@ private struct IconSettings: View {
 
     var body: some View {
         Section {
+            Picker(selection: $model.language) {
+                ForEach(LanguagePreference.allCases, id: \.self) { choice in
+                    Text(verbatim: choice.title).tag(choice)
+                }
+            } label: {
+                title(tr("settings.language"), symbol: "globe")
+            }
+            .pickerStyle(.menu)
+            .disabled(model.hasDialog || model.terminating)
             menuBar
             // Keep the label inside the switch. Form otherwise makes it a separate view.
             VStack { dock }
         } header: {
             HStack {
-                Text("Значок приложения")
+                Text(tr("settings.interface"))
                 Spacer()
                 if model.menuBarDisplay == .hidden {
-                    Text("Только в Dock").font(.callout).foregroundStyle(colors.secondary)
+                    Text(tr("icon.dockOnly")).font(.callout).foregroundStyle(colors.secondary)
                 } else {
                     if !model.showInDock {
-                        Text("Только в строке меню").font(.callout).foregroundStyle(colors.secondary)
+                        Text(tr("icon.menuOnly")).font(.callout).foregroundStyle(colors.secondary)
                     }
                     MenuBarPreview(session: model.presentation, clock: model.menuBarClock)
                         .foregroundStyle(colors.text)
@@ -688,7 +697,7 @@ private struct IconSettings: View {
             Group {
                 if model.showsCountdownExample {
                     HStack(spacing: 6) {
-                        Text("Пример отсчёта при запущенном таймере")
+                        Text(tr("icon.example"))
                         HStack(spacing: 4) {
                             Image(systemName: "timer")
                             Text("07:30").monospacedDigit()
@@ -696,7 +705,7 @@ private struct IconSettings: View {
                         .fixedSize()
                     }
                     .accessibilityRepresentation {
-                        Text("Пример отсчёта при запущенном таймере. Осталось 7 минут 30 секунд.")
+                        Text(tr("icon.exampleSpoken"))
                     }
                 } else {
                     Text(model.visibility.detail(for: model.presentation, at: .now))
@@ -709,7 +718,7 @@ private struct IconSettings: View {
 }
 
 struct SettingsView: View {
-    static let size = NSSize(width: 470, height: 532)
+    static let size = NSSize(width: 470, height: 580)
     @ObservedObject var model: VoyagerModel
     let openWindow: () -> Void
     // Reserve room for two lines even when a short message is showing.
@@ -721,7 +730,7 @@ struct SettingsView: View {
     private enum Step {
         case lower, raise
 
-        var title: String { self == .raise ? "Увеличить порог" : "Уменьшить порог" }
+        var title: String { self == .raise ? tr("threshold.increase") : tr("threshold.decrease") }
         var symbol: String { self == .raise ? "plus" : "minus" }
     }
     @State private var hoveredStep: Step?
@@ -732,7 +741,7 @@ struct SettingsView: View {
         let next = model.adjacentThreshold(increasing: step == .raise)
         let choices = model.presentation.thresholdMenu
         let warning = next.flatMap { model.presentation.thresholdStepWarning(at: $0) }
-        let label = next.map { step.title + " до \($0)%" } ?? step.title
+        let label = next.map { step.title + tr("threshold.step", $0) } ?? step.title
         let help = warning.map { label + ". " + $0 + "." } ?? label
         let color = warning == nil ? colors.accent : colors.warning
         // A service reply can recreate the button under a stationary pointer.
@@ -782,15 +791,15 @@ struct SettingsView: View {
             Slider(value: value, in: 10...50, step: 5) {
                 Text(title)
             } minimumValueLabel: {
-                Text("10%").accessibilityLabel("Уменьшить порог на 5 процентных пунктов")
+                Text("10%").accessibilityLabel(tr("threshold.decreaseStep"))
             } maximumValueLabel: {
-                Text("50%").accessibilityLabel("Увеличить порог на 5 процентных пунктов")
+                Text("50%").accessibilityLabel(tr("threshold.increaseStep"))
             } onEditingChanged: { model.editThreshold($0) }
         }
     }
 
     private func openWindowLink(_ colors: Palette) -> some View {
-        let title = model.recoveryLink?.title ?? "Открыть окно"
+        let title = model.recoveryLink?.title ?? tr("action.openWindow")
         return Button(action: openWindow) {
             HStack(spacing: 6) {
                 Text(title)
@@ -806,7 +815,7 @@ struct SettingsView: View {
         .modifier(SettingsFocus(colors: colors, outset: 2))
         .padding(.horizontal, -5)
         .foregroundStyle(colors.accent)
-        .accessibilityLabel(model.recoveryLink?.title ?? "Открыть главное окно Voyager One")
+        .accessibilityLabel(model.recoveryLink?.title ?? tr("action.openMain"))
         .help(model.recoveryLink?.help ?? "\(title) (⌘1)")
         .disabled(model.hasDialog || model.terminating)
         // Let the hit target extend into the existing space between groups.
@@ -820,20 +829,20 @@ struct SettingsView: View {
     }
 
     private var thresholdTitle: String {
-        guard model.showsThreshold else { return "Ваш порог для новых сеансов" }
-        if model.state.mode == .recovering { return "Сохранённый порог" }
-        if model.state.mode == .external { return "Порог для новых сеансов" }
+        guard model.showsThreshold else { return tr("threshold.yours") }
+        if model.state.mode == .recovering { return tr("threshold.saved") }
+        if model.state.mode == .external { return tr("threshold.future") }
         if showsLiveCutoff {
             return model.state.battery.low(at: model.sessionThreshold)
-                ? "Достигнут порог защиты" : "Сеанс завершится при заряде"
+                ? tr("threshold.limitReached") : tr("threshold.ends")
         }
-        return model.state.mode == .otherClient ? "Порог в другой копии" : "Завершать сеанс при заряде"
+        return model.state.mode == .otherClient ? tr("threshold.other") : tr("threshold.endAt")
     }
 
     private func thresholdHeading(_ colors: Palette, blocked: Bool, warning: Bool) -> some View {
         HStack {
             if model.changingThreshold {
-                Text("Меняем порог защиты").accessibilityHidden(true)
+                Text(tr("threshold.changing")).accessibilityHidden(true)
                 Spacer()
                 PendingThreshold(current: model.sessionThreshold, requested: model.threshold)
             } else if let step = hoveredStep, let target = model.adjacentThreshold(increasing: step == .raise) {
@@ -855,7 +864,7 @@ struct SettingsView: View {
                     Image(systemName: blocked ? "exclamationmark.triangle" : SessionPresentation.protectionSymbol)
                         .foregroundStyle(colors.warning).accessibilityHidden(true)
                 }
-                Text(blocked ? "Для запуска нужен заряд выше" : thresholdTitle).accessibilityHidden(true)
+                Text(blocked ? tr("threshold.startAbove") : thresholdTitle).accessibilityHidden(true)
                 Spacer()
                 Text("\(model.threshold)%").monospacedDigit().fontWeight(.semibold)
                     .foregroundStyle(showsLiveCutoff || warning ? colors.warning : colors.text)
@@ -889,7 +898,7 @@ struct SettingsView: View {
                             })
                             // The native thumb ring can stay at the previous tick after an arrow key.
                             .modifier(SettingsFocus(colors: colors, outset: 4))
-                            .accessibilityValue("\(model.threshold) процентов")
+                            .accessibilityValue(tr("threshold.percent", model.threshold))
                             .accessibilityHint(model.canEditThreshold ? hint.text : "")
                             .help(hint.text)
                             .disabled(!model.canEditThreshold)
@@ -898,7 +907,7 @@ struct SettingsView: View {
                 }
             } header: {
                 HStack {
-                    Text("Защита батареи")
+                    Text(tr("threshold.protection"))
                     Spacer()
                     if model.state.battery != .unknown {
                         PowerReading(presentation: model.presentation, colors: colors,
@@ -921,7 +930,7 @@ struct SettingsView: View {
                 .frame(minHeight: footerHeight, alignment: .topLeading)
             }
 
-            IconSettings(model: model, colors: colors)
+            InterfaceSettings(model: model, colors: colors)
 
             Section {
                 HStack {
@@ -933,15 +942,15 @@ struct SettingsView: View {
                     Spacer()
                     if model.sessionActivity != nil { ProgressView().controlSize(.small).accessibilityHidden(true) }
                     if model.installation == .unreachable, model.setupAwaitingReply != nil {
-                        Button("Обновить…", action: model.install)
+                        Button(tr("action.updatePrompt"), action: model.install)
                             .keyboardAction(model.install)
                     } else if model.installation == .missing || model.installation.offersUpdate {
-                        Button(model.installation == .missing ? "Установить…" : "Обновить…", action: model.install)
+                        Button(model.installation == .missing ? tr("action.installPrompt") : tr("action.updatePrompt"), action: model.install)
                             .buttonStyle(.borderedProminent).tint(colors.fill)
                             .keyboardAction(model.install)
                     }
                     if model.installation == .ready || model.installation.offersUpdate {
-                        Button("Удалить службу…", role: .destructive, action: model.requestRemoval)
+                        Button(tr("action.removePrompt"), role: .destructive, action: model.requestRemoval)
                             .keyboardAction(model.requestRemoval)
                     }
                 }
@@ -973,7 +982,7 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(minHeight: footerHeight, alignment: .topLeading)
                     Divider()
-                    StatusLine(text: "Не кладите работающий MacBook в сумку. Оставляйте его на твёрдой поверхности с доступом воздуха.",
+                    StatusLine(text: tr("safety.ventilation"),
                                symbol: "exclamationmark.triangle", color: colors.secondary)
                 }
                 .font(.callout)
@@ -981,6 +990,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .environment(\.locale, model.resolvedLanguage.locale)
         .frame(width: Self.size.width, height: Self.size.height)
     }
 }
@@ -995,6 +1005,8 @@ struct MainWindow: View {
     var body: some View {
         Dashboard(model: model, colors: Palette(scheme, contrast), settings: settings)
             .frame(width: Self.size.width, height: Self.size.height)
+            .id(model.resolvedLanguage)
+            .environment(\.locale, model.resolvedLanguage.locale)
     }
 }
 
@@ -1011,5 +1023,7 @@ struct MenuPanel: View {
         Dashboard(model: model, colors: Palette(scheme, contrast),
                   settings: { presentWindow(true) }, openWindow: { presentWindow(false) })
             .frame(width: Self.width).fixedSize(horizontal: false, vertical: true)
+            .id(model.resolvedLanguage)
+            .environment(\.locale, model.resolvedLanguage.locale)
     }
 }

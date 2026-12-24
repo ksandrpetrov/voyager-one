@@ -129,7 +129,7 @@ struct ThresholdReductionRow: View {
             .help(reduction.hint)
             .fixedSize()
             .id(reduction)
-            Text("или подключить питание")
+            Text(tr("threshold.orPlugIn"))
                 .foregroundStyle(colors.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -146,7 +146,7 @@ struct TimerShortcut: View {
     let choose: () -> Void
 
     var body: some View {
-        let title = restarting ? "Заново на \(SessionPresentation.duration(minutes))"
+        let title = restarting ? tr("timer.restart") + SessionPresentation.duration(minutes)
                                : SessionPresentation.repeatLabel(minutes)
         Button(action: choose) {
             HStack(spacing: 5) {
@@ -228,24 +228,24 @@ private struct TimerChoices: View {
     }
 
     private var heading: String {
-        guard canPreview else { return "Длительность сеанса" }
+        guard canPreview else { return tr("timer.sessionDuration") }
         switch model.presentation.selectedMinutes {
-        case nil: return "Начать сеанс"
-        case 0: return "Установить таймер"
-        default: return "Изменить таймер"
+        case nil: return tr("action.startSession")
+        case 0: return tr("timer.set")
+        default: return tr("timer.change")
         }
     }
 
     private func destination(_ minutes: Int, at now: Date, showTime: Bool) -> Text {
-        if minutes == 0 { return showTime ? Text("Без таймера") : Text(Image(systemName: "infinity")) }
+        if minutes == 0 { return showTime ? Text(tr("timer.none")) : Text(Image(systemName: "infinity")) }
         let duration = Text(SessionPresentation.duration(minutes)).fontWeight(.semibold)
         guard showTime else { return duration }
         let end = SessionPresentation.projectedEnd(for: minutes, at: now)
-        return Text("\(duration) · до \(end)")
+        return Text("\(duration) · \(tr("time.preposition")) \(end)")
     }
 
     private var spaceKey: some View {
-        Text("Пробел")
+        Text(tr("input.space"))
             .font(.subheadline.weight(.medium))
             .padding(.horizontal, compact ? 3 : 5)
             .frame(height: 18)
@@ -258,7 +258,7 @@ private struct TimerChoices: View {
             spaceKey
             destination(key, at: now, showTime: showTime).foregroundStyle(colors.text)
             colors.line.frame(width: 1, height: 13).padding(.horizontal, compact ? 0 : 3)
-            if short { Image(systemName: "cursorarrow") } else { Text("Щелчок") }
+            if short { Image(systemName: "cursorarrow") } else { Text(tr("input.click")) }
             destination(pointer, at: now, showTime: showTime).foregroundStyle(colors.text)
         }
         .font((compact ? Font.subheadline : .callout).weight(.medium))
@@ -277,12 +277,12 @@ private struct TimerChoices: View {
         case .unlimited:
             ViewThatFits(in: .horizontal) {
                 if model.presentation.deadline != nil { Text(model.presentation.actionLabel(for: 0)) }
-                Text("Без таймера")
+                Text(tr("timer.none"))
             }
             .foregroundStyle(keyboard ? colors.text : colors.secondary)
         case .until(let end):
-            if keyboard { Text("до " + end).foregroundStyle(colors.text) }
-            else { Label("До " + end, systemImage: "clock") }
+            if keyboard { Text(tr("time.untilLower") + end).foregroundStyle(colors.text) }
+            else { Label(tr("time.until") + end, systemImage: "clock") }
         case .change(let change):
             let proposed = Text(change.proposed).fontWeight(.semibold).foregroundStyle(colors.text)
             ViewThatFits(in: .horizontal) {
@@ -296,7 +296,7 @@ private struct TimerChoices: View {
                     }
                 }
                 HStack(spacing: 6) {
-                    if keyboard { Text("до") } else { Image(systemName: "clock") }
+                    if keyboard { Text(tr("time.preposition")) } else { Image(systemName: "clock") }
                     proposed
                     if change.showsInterval { Text("· " + change.signedInterval) }
                 }
@@ -363,7 +363,8 @@ private struct TimerChoices: View {
                 if let end {
                     HStack(spacing: compact ? 2 : 3) {
                         if selected && !markAbove { timerMark(restarting: restart != nil) }
-                        let prefix = compact || usesDayPeriod || selected ? "" : "до "
+                        let prefix = compact || usesDayPeriod || selected || L10n.language == .english
+                            ? "" : tr("time.untilLower")
                         Text(prefix + (restart ?? end))
                             .fontWidth(compact && usesDayPeriod ? .condensed : .standard)
                             .monospacedDigit()
@@ -387,15 +388,15 @@ private struct TimerChoices: View {
     private func hint(for minutes: Int, at now: Date) -> String {
         guard canPreview else { return disabledReason ?? model.setupHint() ?? "" }
         if minutes == 0 {
-            return model.presentation.deadline == nil ? "" : "Таймер остановится. Сон останется отключённым."
+            return model.presentation.deadline == nil ? "" : tr("timer.clearHint")
         }
-        let action = minutes == model.presentation.selectedMinutes ? "После перезапуска" : "При запуске сейчас"
+        let action = minutes == model.presentation.selectedMinutes ? tr("timer.restartHint") : tr("timer.startHint")
         let change = model.presentation.endChange(for: minutes, at: now)
         let end = change?.proposed ?? SessionPresentation.projectedEnd(for: minutes, at: now)
-        let hint = "\(action) таймер закончится в \(end)"
+        let hint = tr("timer.endHint", action, end)
         guard let change else { return hint }
         let comparison = change.showsInterval ? ", " + change.spokenDifference : ""
-        return "\(hint) вместо \(change.current)\(comparison)"
+        return tr("timer.compareHint", hint, change.current, comparison)
     }
 
     private func preset(at index: Int, in group: Range<Int>, now: Date) -> some View {
@@ -406,7 +407,7 @@ private struct TimerChoices: View {
         let presentation = model.presentation
         let selected = presentation.selectedMinutes == minutes
         let elapsed = selected && model.awaitingTimerResult
-        let value = selected ? (elapsed ? "Время вышло" : presentation.endLabel) : nil
+        let value = selected ? (elapsed ? tr("timer.timeUp") : presentation.endLabel) : nil
         let requested = pending?.minutes == minutes
         let action = model.startLabel(for: minutes)
         let context = model.menuContext
@@ -523,8 +524,8 @@ private struct TimerChoices: View {
                     ThresholdReductionRow(reduction: reduction, colors: colors, apply: model.applyThresholdReduction)
                         .font(compact ? .callout : .body)
                 } else if notice != nil {
-                    if case .unlimited = candidate { Text("Без таймера") }
-                    else { Text(compact ? "Длительность" : "Выберите длительность") }
+                    if case .unlimited = candidate { Text(tr("timer.none")) }
+                    else { Text(compact ? tr("timer.duration") : tr("timer.choose")) }
                 } else if keepsHeading || candidate == nil {
                     Text(heading)
                 }
@@ -693,17 +694,17 @@ struct SessionControls: View {
     let colors: Palette
 
     private var subtitle: String {
-        if model.terminating { return "Завершаем работу…" }
+        if model.terminating { return tr("activity.quit") }
         if let activity = model.sessionActivity, model.pendingPreset == nil { return activity.title }
-        if model.awaitingTimerResult { return "Ждём ответа службы…" }
+        if model.awaitingTimerResult { return tr("activity.wait") }
         if let block = model.notice?.block { return block }
-        if model.presentation.sessionHasError { return "Проверяем режим сна…" }
+        if model.presentation.sessionHasError { return tr("activity.check") }
         if let warning = model.protectionWarning { return warning }
         if model.presentation.readingSleepMode || (model.state.mode == .normal && model.pendingPreset == nil) {
-            if model.lidBehavior == .allowSleep { return "Без таймера, с открытой крышкой" }
-            return "Без таймера, даже с закрытой крышкой"
+            if model.lidBehavior == .allowSleep { return tr("lid.untimedOpen") }
+            return tr("lid.untimedClosed")
         }
-        return model.lidBehavior == .allowSleep ? "Только с открытой крышкой" : "Даже с закрытой крышкой"
+        return model.lidBehavior == .allowSleep ? tr("lid.open") : tr("lid.closed")
     }
 
     @ViewBuilder private var modeDetail: some View {
@@ -713,10 +714,10 @@ struct SessionControls: View {
             StatusLine(text: block, symbol: "exclamationmark.triangle", color: colors.warning)
         } else if let warning = model.protectionWarning {
             let unplug = compact && model.state.battery.onBattery == false
-            StatusLine(text: unplug ? "Отключение питания завершит сеанс" : warning,
+            StatusLine(text: unplug ? tr("power.unplugNotice") : warning,
                        symbol: SessionPresentation.protectionSymbol, color: colors.warning)
         } else if switchHovered || switchFocused, model.canToggle, !model.presentation.sessionHasError {
-            Label(model.state.held ? "Завершить сеанс и разрешить сон" : model.startLabel(for: 0),
+            Label(model.state.held ? tr("action.endAndAllow") : model.startLabel(for: 0),
                   systemImage: model.state.held ? "stop.circle" : "infinity")
                 .foregroundStyle(colors.secondary)
         } else {
@@ -728,7 +729,7 @@ struct SessionControls: View {
         if let pending = model.pendingPreset { return pending.title }
         if model.working || model.awaitingTimerResult { return subtitle }
         if let block = model.notice?.block { return block }
-        return model.state.held ? "Завершить сеанс" : model.startLabel(for: 0)
+        return model.state.held ? tr("action.endSession") : model.startLabel(for: 0)
     }
 
     private var switchHint: String {
@@ -736,17 +737,17 @@ struct SessionControls: View {
         if let setup = model.setupHint() { return setup + ". " + subtitle + "." }
         if model.state.held {
             let action = model.presentation.sessionHasError
-                ? "Выключение завершит сеанс. Проверяем режим сна."
-                : (model.lidBehavior == .allowSleep ? "С закрытой крышкой сон разрешён. Выключение завершит сеанс."
-                                                   : "Выключение завершит сеанс и разрешит сон.")
+                ? tr("switch.checkHint")
+                : (model.lidBehavior == .allowSleep ? tr("switch.openHint")
+                                                   : tr("switch.closedHint"))
             return model.protectionWarning.map { action + " " + $0 } ?? action
         }
-        if model.lidBehavior == .allowSleep { return "Без таймера. При закрытии крышки сон разрешён." }
-        return "Начнётся сеанс без таймера, даже с закрытой крышкой."
+        if model.lidBehavior == .allowSleep { return tr("switch.startOpen") }
+        return tr("switch.startClosed")
     }
 
     @ViewBuilder private var modeLabel: some View {
-        let title = Text("Не засыпать").font((compact ? Font.title3 : .title2).weight(.semibold))
+        let title = Text(tr("switch.awake")).font((compact ? Font.title3 : .title2).weight(.semibold))
         if compact {
             VStack(alignment: .leading, spacing: 3) {
                 title
@@ -767,11 +768,11 @@ struct SessionControls: View {
     private var lidPicker: some View {
         let context = model.menuContext
         let selection = Binding(get: { model.lidBehavior }, set: { model.chooseLidBehavior($0, from: context) })
-        return Picker("Когда не засыпать", selection: selection) {
-            Text("Только с открытой крышкой").tag(LidBehavior.allowSleep)
-                .help("Mac не уснёт от бездействия. С внешним монитором он может работать и с закрытой крышкой.")
-            Text("Даже с закрытой крышкой").tag(LidBehavior.keepAwake)
-                .help("Во время сеанса Mac продолжит работать и с закрытой крышкой.")
+        return Picker(tr("lid.when"), selection: selection) {
+            Text(tr("lid.open")).tag(LidBehavior.allowSleep)
+                .help(tr("lid.openHelp"))
+            Text(tr("lid.closed")).tag(LidBehavior.keepAwake)
+                .help(tr("lid.closedHelp"))
         }
         .pickerStyle(.segmented)
         .controlSize(.large)
@@ -828,7 +829,7 @@ struct SessionControls: View {
         .onTapGesture { model.toggle(from: context) }
         .onHover { switchHovered = $0 }
         .onDisappear { switchHovered = false }
-        .accessibilityLabel("Не засыпать")
+        .accessibilityLabel(tr("switch.awake"))
         .help(switchHelp)
         .accessibilityHint(switchHint)
         .disabled(!model.canToggle)
@@ -869,7 +870,7 @@ struct SessionControls: View {
     private var external: some View {
         let notice = model.notice
         let block = notice?.block ?? model.startProblem
-        let transfer = block ?? "Без таймера, с защитой батареи при\u{00a0}\(model.sessionThreshold)%."
+        let transfer = block ?? tr("external.transfer", model.sessionThreshold)
         return VStack(alignment: .leading, spacing: tight ? 2 : 5) {
             VStack(alignment: .leading, spacing: 3) {
                 if let activity = model.activity {
@@ -880,11 +881,11 @@ struct SessionControls: View {
                 } else if let error = notice?.error {
                     StatusLine(text: error, symbol: "exclamationmark.triangle", color: colors.warning)
                 } else {
-                    Text("Выход из Voyager One не снимет запрет сна.")
+                    Text(tr("external.quit"))
                     if model.installation == .missing {
-                        Text("Сначала потребуется установить службу.").foregroundStyle(colors.secondary)
+                        Text(tr("external.install")).foregroundStyle(colors.secondary)
                     } else if model.installation == .needsUpdate {
-                        Text("Сначала потребуется обновить службу.").foregroundStyle(colors.secondary)
+                        Text(tr("external.update")).foregroundStyle(colors.secondary)
                     }
                 }
             }
@@ -892,14 +893,14 @@ struct SessionControls: View {
             .fixedSize(horizontal: false, vertical: true)
 
             // Low charge restricts taking over the session, never releasing the restriction.
-            choice(.release, detail: "Mac снова сможет засыпать как обычно.", action: model.requestRelease)
+            choice(.release, detail: tr("external.allow"), action: model.requestRelease)
                 .disabled(!model.canChange)
             if model.lidBehavior == .keepAwake {
                 Divider().padding(.leading, 26)
                 choice(.transfer, detail: transfer, blocked: block != nil, action: model.takeOver)
                     .disabled(!model.canStart)
             } else {
-                Text("Чтобы начать сеанс только с открытой крышкой, сначала разрешите сон.")
+                Text(tr("external.openHint"))
                     .font(.callout).foregroundStyle(colors.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -920,7 +921,7 @@ struct SessionControls: View {
             HStack(spacing: 10) {
                 Button(action: model.retryCheck) {
                     // Keep the original label's footprint throughout the request.
-                    Label("Проверить снова", systemImage: "arrow.clockwise")
+                    Label(tr("action.retry"), systemImage: "arrow.clockwise")
                         .opacity(checking ? 0 : 1)
                 }
                 .controlSize(.large)
@@ -932,8 +933,8 @@ struct SessionControls: View {
                 .overlay {
                     if checking {
                         HStack(spacing: 6) {
-                            ProgressView().controlSize(.small).accessibilityLabel("Проверяем режим сна")
-                            Text("Проверяем…").accessibilityHidden(true)
+                            ProgressView().controlSize(.small).accessibilityLabel(tr("status.checkSleep"))
+                            Text(tr("retry.checking")).accessibilityHidden(true)
                         }
                         .foregroundStyle(colors.text)
                         .allowsHitTesting(false)
@@ -943,8 +944,8 @@ struct SessionControls: View {
                     ProgressView().controlSize(.small).accessibilityLabel(activity.title)
                 } else if case .failed(let date) = model.retryState {
                     let time = date.formatted(.dateTime.hour().minute().second())
-                    Text("Попытка в \(time)")
-                        .accessibilityLabel("Последняя неудачная проверка в \(time)")
+                    Text(tr("retry.at", time))
+                        .accessibilityLabel(tr("retry.failedAt", time))
                         .font(.callout).monospacedDigit()
                         .foregroundStyle(colors.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -981,15 +982,15 @@ struct SessionControls: View {
                 external
             }
         case .recovering:
-            retry(model.state.error ?? "Ждём подтверждения от macOS.")
+            retry(model.state.displayError ?? tr("retry.wait"))
         case .otherClient:
             VStack(alignment: .leading, spacing: 7) {
-                Text("Сеанс запущен в другой копии Voyager One").font(.headline)
-                Text("Откройте её, чтобы изменить таймер или завершить сеанс.")
+                Text(tr("status.runningElsewhere")).font(.headline)
+                Text(tr("status.openOther"))
                     .foregroundStyle(colors.secondary).fixedSize(horizontal: false, vertical: true)
             }
         case .unknown:
-            if let error = model.state.error {
+            if let error = model.state.displayError {
                 retry(error)
             } else {
                 sessionOptions
