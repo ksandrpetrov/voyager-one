@@ -93,11 +93,17 @@ struct ServiceSetup {
               /bin/launchctl bootstrap system "$plist" || :
             fi
           fi
-          /bin/rm -f "$stage/service" "$stage/job.plist" "$stage/old.service" "$stage/old.plist"
+          /bin/rm -f "$stage/payload" "$stage/service" "$stage/job.plist" "$stage/old.service" "$stage/old.plist"
           /bin/rmdir "$stage"
         }
         trap cleanup EXIT
-        /usr/bin/install -o root -g wheel -m 755 \(Self.quoted(embeddedPath)) "$stage/service"
+        # install(1) also copies download metadata. The app's approval does not
+        # apply to a separate quarantined daemon. Install only the Mach-O bytes
+        # from the private staging directory and verify the exact file we move.
+        /usr/bin/install -o root -g wheel -m 600 \(Self.quoted(embeddedPath)) "$stage/payload"
+        /bin/cat "$stage/payload" > "$stage/service"
+        /usr/sbin/chown root:wheel "$stage/service"
+        /bin/chmod 755 "$stage/service"
         /usr/bin/codesign --verify --strict --architecture "$(/usr/bin/uname -m)" -R \(Self.quoted("=" + Voyager.requirement(serviceHash))) "$stage/service"
         /usr/bin/printf '%s' '\(data.base64EncodedString())' | /usr/bin/base64 -D > "$stage/job.plist"
         /usr/bin/plutil -lint "$stage/job.plist" >/dev/null
