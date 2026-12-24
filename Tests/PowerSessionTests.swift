@@ -305,9 +305,19 @@ final class PowerSessionTests: XCTestCase {
             return try Tool.run("/bin/sh", ["-c", stubs + "\n" + local])
         }
         try "good".write(to: source, atomically: true, encoding: .utf8)
+        // A browser download marks even the helper inside the approved app.
+        let quarantine = "com.apple.quarantine"
+        let mark = try Tool.run("/usr/bin/xattr", ["-w", quarantine, "00c1;00000000;Test;", source.path])
+        XCTAssertEqual(mark.status, 0, mark.output)
         let install = try setup.installScript()
         let result = try run(install)
         XCTAssertEqual(result.status, 0, result.output)
+        XCTAssertTrue(try Tool.run("/usr/bin/xattr", [source.path]).output.contains(quarantine))
+        let attributes = try Tool.run("/usr/bin/xattr", [binary.path])
+        XCTAssertEqual(attributes.status, 0, attributes.output)
+        XCTAssertFalse(attributes.output.contains(quarantine), attributes.output)
+        XCTAssertEqual(try Data(contentsOf: binary), try Data(contentsOf: source))
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: binary.path))
         let original = try Data(contentsOf: plist)
         try "bad".write(to: source, atomically: true, encoding: .utf8)
         XCTAssertNotEqual(try run(install, fail: true).status, 0)
